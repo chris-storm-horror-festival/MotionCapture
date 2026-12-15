@@ -91,6 +91,30 @@ export function refineLowerBody(world,landmarks,aspect,weight=.65,threshold=.55)
  }
  return p;
 }
+// Remove small sagittal tilt errors, preserving lateral tilt and deliberate larger leans.
+export function torsoPitch(up,right){
+ const x=right.clone().normalize(),vertical=v(0,1,0).addScaledVector(x,-x.y);
+ if(vertical.lengthSq()<.1)return 0;
+ vertical.normalize();const forward=x.clone().cross(vertical).normalize();
+ return Math.atan2(up.dot(forward),up.dot(vertical));
+}
+export function correctedTorsoUp(up,right,bias=0,strength=.85){
+ if(right.lengthSq()<1e-8||up.lengthSq()<1e-8)return up.clone();
+ const angle=torsoPitch(up,right),relative=angle-bias,zone=T.MathUtils.degToRad(7);
+ const correction=bias+T.MathUtils.clamp(relative,-zone,zone)*strength;
+ return up.clone().applyAxisAngle(right.clone().normalize(),correction);
+}
+// Pelvis-centered target: use avatar leg proportions, not the person's absolute bone lengths.
+export function stanceTarget(sourceHip,sourceAnkle,sourceLength,avatarHip,avatarLength,current,strength){
+ if(sourceLength<.05||avatarLength<.05)return current.clone();
+ const ratio=avatarLength/sourceLength,relative=sourceAnkle.clone().sub(sourceHip).multiplyScalar(ratio);
+ const goal=avatarHip.clone().add(relative);
+ const result=current.clone();
+ result.x=T.MathUtils.lerp(current.x,goal.x,strength);
+ result.z=T.MathUtils.lerp(current.z,goal.z,strength);
+ result.y=T.MathUtils.lerp(current.y,goal.y,strength*.25);
+ return result;
+}
 const primary={Hips:'Spine',Spine:'Spine1',Spine1:'Spine2',Spine2:'Neck',Neck:'Head',Head:'HeadTop_End'};
 for(const s of ['Left','Right'])for(const [a,b] of [['Shoulder','Arm'],['Arm','ForeArm'],['ForeArm','Hand'],['Hand','HandEnd'],['UpLeg','Leg'],['Leg','Foot'],['Foot','ToeBase'],['ToeBase','Toe_End']])primary[s+a]=s+b;
 const core=[11,12,23,24];
@@ -111,7 +135,7 @@ export class Rig{
    this.root=root;this.bones=getBones(root);this.map=map;this.rest=new Map();this.yaw=Q();
    root.updateMatrixWorld(true);
    for(const b of this.bones)this.rest.set(b,{q:b.quaternion.clone(),p:b.position.clone(),wq:b.getWorldQuaternion(Q()),wp:b.getWorldPosition(v())});
-   this.imageAspect=0;this.lowerImageWeight=.65;this.kneeNormals={};this.floorImage=null;this.floorScale=0;this.contact={Left:{},Right:{}};this.footLockStrength=0;this.segmentLengths=Array(segments.length).fill(null);this.jointHeld=new Map();this.bodyOrientation=null;this.bodyUp=null;this.footNeutral={};this.lowerMetrics={Left:{quality:0},Right:{quality:0},yaw:0,turn:0,quality:0};this.previousYaw=null;this.turn=0;
+   this.imageAspect=0;this.lowerImageWeight=.65;this.stanceStrength=.8;this.uprightStrength=.85;this.pitchBias=0;this.stanceMetrics={width:null,pitch:0};this.kneeNormals={};this.floorImage=null;this.floorScale=0;this.contact={Left:{},Right:{}};this.footLockStrength=0;this.segmentLengths=Array(segments.length).fill(null);this.jointHeld=new Map();this.bodyOrientation=null;this.bodyUp=null;this.footNeutral={};this.lowerMetrics={Left:{quality:0},Right:{quality:0},yaw:0,turn:0,quality:0};this.previousYaw=null;this.turn=0;
    this.headNeutral=Q();this.headNeutralValid=false;this.headMetrics={quality:0,method:'—',yaw:0,pitch:0,roll:0};
    this.byBone=new Map(Object.entries(map).filter(([,b])=>b).map(([r,b])=>[b,r]));
    this.axes=new Map();for(const [role,b] of Object.entries(map)){if(!b)continue;const r=this.rest.get(b);let child=map[primary[role]];
@@ -134,10 +158,12 @@ export class Rig{
    measured.normalize();shoulders.normalize();if(measured.dot(shoulders)<.65)throw Error('Schultern und Hüfte frontal ausrichten.');
    measured.add(shoulders).normalize();this.yaw.setFromUnitVectors(measured,rest.normalize());
    const corrected=p.map(x=>x.applyQuaternion(this.yaw));
-   const chest=basis(corrected[11].clone().sub(corrected[12]),mid(corrected[11],corrected[12]).sub(mid(corrected[23],corrected[24])));
+   const chestRight=corrected[11].clone().sub(corrected[12]),hipRight=corrected[23].clone().sub(corrected[24]),rawUp=mid(corrected[11],corrected[12]).sub(mid(corrected[23],corrected[24]));
+   this.pitchBias=T.MathUtils.clamp(torsoPitch(rawUp,hipRight),-.35,.35);const neutralUp=correctedTorsoUp(rawUp,hipRight,this.pitchBias,this.uprightStrength);
+   const chest=basis(chestRight,neutralUp);
    const face=headOrientation(corrected,world.map(x=>Math.min(x.visibility??1,x.presence??1)),.45);
    if(chest&&face){this.headNeutral.copy(chest).invert().multiply(face.q);this.headNeutralValid=true;}
-   const pelvis=basis(corrected[23].clone().sub(corrected[24]),mid(corrected[11],corrected[12]).sub(mid(corrected[23],corrected[24])));
+   const pelvis=basis(hipRight,neutralUp);
    if(pelvis)for(const [side,i] of [['Left',0],['Right',1]]){
      if([27+i,29+i,31+i].every(j=>(world[j].visibility??1)>=.55)){
        const foot=footOrientation(corrected[27+i],corrected[29+i],corrected[31+i]);
@@ -151,6 +177,30 @@ export class Rig{
    const ground=(landmarks[29].y+landmarks[30].y+landmarks[31].y+landmarks[32].y)/4,scale=ground-landmarks[0].y;
    if(!Number.isFinite(scale)||scale<.15||scale>1.1)return false;
    this.floorImage=ground;this.floorScale=scale;this.contact={Left:{},Right:{}};return true;
+ }
+ correctStance(p,conf,threshold){
+   const strength=T.MathUtils.clamp(this.stanceStrength,0,1),left=this.map.LeftUpLeg,right=this.map.RightUpLeg;
+   if(!strength||!left||!right||Math.min(conf[23],conf[24])<threshold)return;
+   const sourceHip=mid(p[23],p[24]),avatarHip=mid(left.getWorldPosition(v()),right.getWorldPosition(v()));
+   const aim=(bone,from,to)=>{
+     if(from.lengthSq()<1e-10||to.lengthSq()<1e-10)return;
+     const world=Q().setFromUnitVectors(from.normalize(),to.normalize()).multiply(bone.getWorldQuaternion(Q()));
+     bone.quaternion.copy((bone.parent?.getWorldQuaternion(Q())||Q()).invert().multiply(world)).normalize();
+     bone.updateWorldMatrix(false,true);
+   };
+   for(const [side,i] of [['Left',0],['Right',1]]){
+     if(Math.min(conf[23+i],conf[25+i],conf[27+i])<threshold)continue;
+     const hip=this.map[side+'UpLeg'],knee=this.map[side+'Leg'],foot=this.map[side+'Foot'];if(!hip||!knee||!foot)continue;
+     const h=hip.getWorldPosition(v()),k=knee.getWorldPosition(v()),a=foot.getWorldPosition(v()),fq=foot.getWorldQuaternion(Q());
+     const human=p[23+i].distanceTo(p[25+i])+p[25+i].distanceTo(p[27+i]),avatar=h.distanceTo(k)+k.distanceTo(a);
+     const target=stanceTarget(sourceHip,p[27+i],human,avatarHip,avatar,a,strength);
+     if(target.distanceTo(a)<avatar*.008)continue;
+     const sol=solveLegIK(h,k,a,target);if(!sol)continue;
+     aim(hip,k.clone().sub(h),sol.knee.clone().sub(h));
+     const k2=knee.getWorldPosition(v());aim(knee,foot.getWorldPosition(v()).sub(k2),sol.ankle.clone().sub(k2));
+     foot.quaternion.copy((foot.parent?.getWorldQuaternion(Q())||Q()).invert().multiply(fq)).normalize();foot.updateWorldMatrix(false,true);
+   }
+   if(this.map.LeftFoot&&this.map.RightFoot)this.stanceMetrics.width=this.map.LeftFoot.getWorldPosition(v()).distanceTo(this.map.RightFoot.getWorldPosition(v()));
  }
  stabilizeFeet(landmarks,dt){
    const strength=T.MathUtils.clamp(this.footLockStrength,0,1);
@@ -208,8 +258,10 @@ export class Rig{
    this.apply(previous);const metrics={solved:0,held:0,mapped:0};const hipRight=t.LeftUpLeg.clone().sub(t.RightUpLeg),chestRight=t.LeftArm.clone().sub(t.RightArm),bodyUp=t.Spine2.clone().sub(t.Hips);
    const hipsQ=Math.min(conf[23],conf[24]),chestQ=Math.min(conf[11],conf[12]),coreLimit=Math.max(.35,threshold-.08);
    if(hipsQ>=coreLimit&&chestQ>=coreLimit&&bodyUp.lengthSq()>.002)this.bodyUp=bodyUp.clone().normalize();
-   const stableUp=this.bodyUp||bodyUp;
-   let hipsFrame=hipsQ>=coreLimit?basis(hipRight,stableUp):null,chestFrame=chestQ>=coreLimit?basis(chestRight,stableUp):null;
+   const stableUp=this.bodyUp||bodyUp,upAxis=hipsQ>=coreLimit?hipRight:chestRight;
+   const fixedUp=correctedTorsoUp(stableUp,upAxis,this.pitchBias,this.uprightStrength);
+   this.stanceMetrics.pitch=T.MathUtils.radToDeg(torsoPitch(fixedUp,upAxis));
+   let hipsFrame=hipsQ>=coreLimit?basis(hipRight,fixedUp):null,chestFrame=chestQ>=coreLimit?basis(chestRight,fixedUp):null;
    // Preserve the measured torso twist if only one torso pair remains visible.
    if(hipsFrame&&chestFrame)this.bodyOrientation={hip:hipsFrame.clone(),chest:chestFrame.clone()};
    else if(this.bodyOrientation){
@@ -338,7 +390,7 @@ export class Rig{
      b.updateWorldMatrix(false,false);
    }
    this.root.updateMatrixWorld(true);
-   this.stabilizeFeet(landmarks,dt);this.root.updateMatrixWorld(true);
+   this.correctStance(p,conf,Math.max(.45,threshold-.08));this.stabilizeFeet(landmarks,dt);this.root.updateMatrixWorld(true);
    this.reacquire=Math.max(0,this.reacquire-dt);this.metrics=metrics;this.last=this.snapshot();return this.last;
  }
  snapshot(){return this.bones.map(b=>b.quaternion.toArray());}

@@ -99,3 +99,6 @@ Die vereinfachte Rig-Geometrie wird nicht mehr als Spielermodell angezeigt. Impo
 
 ## Alpha 2.8 — Lower Body Fix
 Bildgestützte Unterkörperkorrektur: sichtbare Knie-, Knöchel- und Fersen-/Zehenrichtungen werden unter Berücksichtigung des Kamera-Seitenverhältnisses mit der 3D-Schätzung kombiniert. Segmentlängen bleiben bei der Korrektur gleich, Tiefe kommt weiterhin aus dem Pose-Modell. Unabhängige Beinschwellen, schnellere Beinfilter, zeitlich stabilisierte Knieebene, Hold bei unsichtbarem Fuß und getrennte Beinqualitätsanzeige. Regler standardmäßig 65 %, experimentelle Fußfixierung standardmäßig 0 %, damit freie Schritte nicht gebremst werden. Originales Spielermesh, Duo-Modus und Exporte erhalten. Kein garantierter Tiefen- oder Root-Motion-Fix; reale Webcam-Prüfung offen.
+
+## Alpha 2.8.1 — Stance & Posture
+Pelvis-relative ankle targets scaled to avatar leg lengths, analytic two-bone IK for each leg, independent stance-width strength 80%, retains existing foot orientation and fixed segment lengths. Sagittal torso tilt correction with 7° dead zone and calibrated neutral pitch bias, default 85%; larger intended lean still tracked. Both rigs supported. In-place limitation: no pelvis translation, extreme stance or squat constrained by reach. Real camera test pending.

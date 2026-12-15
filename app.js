@@ -8,7 +8,7 @@ import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
-import {referenceRig,kreiskickerRig,kreiskickerBones,Rig,roles,getBones,mixFrame,averageFrames,spec} from './rig.js?v=2.8';
+import {referenceRig,kreiskickerRig,kreiskickerBones,Rig,roles,getBones,mixFrame,averageFrames,spec} from './rig.js?v=2.8.1';
 let libraryDb=null,storedClips=[],storageError='',pendingWrites=0,writeFailed=false;
 try{libraryDb=await openLibrary();storedClips=(await readLibrary(libraryDb)).filter(c=>isStoredClip(c,validFrames)).sort((a,b)=>(a.savedAt||0)-(b.savedAt||0));}catch(e){storageError=e.message||String(e);libraryDb=null;}
 function storageStatus(msg){document.getElementById('storageStatus').textContent=msg;}
@@ -169,6 +169,7 @@ change('videoFile',async e=>{guard();const f=e.target.files[0];if(!f)return;busy
 change('model',async()=>{guard();if(source){busy=true;try{await init();lastTime=-1;rig.resetTracking(true);resetCaptureState()}finally{busy=false}}});
 function overlay(l,other){if(!video.videoWidth)return;if(canvas.width!==video.videoWidth||canvas.height!==video.videoHeight){canvas.width=video.videoWidth;canvas.height=video.videoHeight}ctx.clearRect(0,0,canvas.width,canvas.height);const w=canvas.width,h=canvas.height,min=Number($('conf').value);ctx.lineWidth=Math.max(2,w/340);for(const [points,color] of [[l,'#75ffb5'],[other,'#69baff']]){if(!points)continue;for(const {start,end} of vision.PoseLandmarker.POSE_CONNECTIONS){const a=points[start],b=points[end];if(Math.min(a.visibility??1,b.visibility??1)<min)continue;ctx.strokeStyle=color;ctx.beginPath();ctx.moveTo(a.x*w,a.y*h);ctx.lineTo(b.x*w,b.y*h);ctx.stroke();}for(const p of points){if((p.visibility??1)<min)continue;ctx.fillStyle=color;ctx.beginPath();ctx.arc(p.x*w,p.y*h,Math.max(2,w/270),0,Math.PI*2);ctx.fill()}}}
 function captureDiagnostics(l,rigStats){
+ $('stanceInfo').textContent=rigStats?Math.round(rig.stanceMetrics.pitch)+'° Rumpfneigung · Fußabstand '+(rig.stanceMetrics.width===null?'—':rig.stanceMetrics.width.toFixed(2)+' Rig-Einheiten'):'—';
  $('lowerState').textContent=rigStats?['Left','Right'].map(s=>{const q=rig.lowerMetrics[s]?.legQuality||0;return (s==='Left'?'L':'R')+': '+Math.round(q*100)+'% '+(q>=.55?'OK':'HOLD');}).join(' · '):'—';
  $('contactInfo').textContent=rigStats&&rig.floorImage!==null?['Left','Right'].map(s=>(s==='Left'?'L':'R')+': '+(rig.footLockStrength===0?'Aus':rig.contact[s]?.locked?'STAND':'FREI')).join(' · '):'Boden kalibrieren';
  $('stabilityInfo').textContent=rigStats?(rigStats.partialTorso?'Teiltracking':'Volltracking')+' · '+(rigStats.rejected||0)+' Ausreißer gefiltert · '+rigStats.held+' Gelenke gehalten':'—';
@@ -195,7 +196,7 @@ function detect(sampleTime=performance.now()/1000){
  const l=a?.l,w=a?.w;overlay(l,b?.l);$('peopleStatus').textContent=assigned.filter(Boolean).length+' / '+personCount+' Personen';
  secondQ=null;secondQuality=0;
  if(secondRig&&personCount===2){
-   if(b){if(secondLost){secondRig.resetTracking(true);secondLost=false;}secondLast=b.l;secondWorld=b.w;secondQuality=b.quality;secondRig.footLockStrength=Number($('footLock').value)/100;secondRig.imageAspect=video.videoWidth/Math.max(1,video.videoHeight);secondRig.lowerImageWeight=Number($('legAssist').value)/100;secondQ=secondRig.pose(b.w,b.l,Number($('conf').value),Number($('smooth').value),dt);secondVisible=true;}
+   if(b){if(secondLost){secondRig.resetTracking(true);secondLost=false;}secondLast=b.l;secondWorld=b.w;secondQuality=b.quality;secondRig.footLockStrength=Number($('footLock').value)/100;secondRig.imageAspect=video.videoWidth/Math.max(1,video.videoHeight);secondRig.lowerImageWeight=Number($('legAssist').value)/100;secondRig.stanceStrength=Number($('stanceAssist').value)/100;secondRig.uprightStrength=Number($('uprightAssist').value)/100;secondQ=secondRig.pose(b.w,b.l,Number($('conf').value),Number($('smooth').value),dt);secondVisible=true;}
    else{secondLost=true;secondLast=secondWorld=null;secondVisible=false;}
  }
  visibility();
@@ -211,7 +212,7 @@ function detect(sampleTime=performance.now()/1000){
  if(trackingLost){rig.resetTracking(true);trackingLost=false;}
  lostTime=0;lastWorld=w;lastLandmarks=l;
  if(quality>=.80&&core.every(i=>(l[i].visibility??0)>=.70)){calibrationSamples.push(w.map((p,i)=>({x:p.x,y:p.y,z:p.z,visibility:l[i].visibility??1,presence:l[i].presence??1})));if(calibrationSamples.length>12)calibrationSamples.shift();}else calibrationSamples=[];
- rig.footLockStrength=Number($('footLock').value)/100;rig.imageAspect=video.videoWidth/Math.max(1,video.videoHeight);rig.lowerImageWeight=Number($('legAssist').value)/100;
+ rig.footLockStrength=Number($('footLock').value)/100;rig.imageAspect=video.videoWidth/Math.max(1,video.videoHeight);rig.lowerImageWeight=Number($('legAssist').value)/100;rig.stanceStrength=Number($('stanceAssist').value)/100;rig.uprightStrength=Number($('uprightAssist').value)/100;
  const q=rig.pose(w,l,threshold,Number($('smooth').value),dt);
  $('tracking').textContent=rig.reacquire>0?'WIEDERERKENNUNG':rig.metrics.partialTorso||quality<threshold?'TEILTRACKING':'TRACKING';captureDiagnostics(l,rig.metrics);return q;
 }
@@ -220,7 +221,7 @@ function calibrateLive(){guard();if(!lastWorld||quality<.8||calibrationSamples.l
  rig.calibrate(avg);if(secondRig&&secondWorld&&secondLast){try{secondRig.calibrate(secondWorld);secondRig.calibrateFloor(secondLast);}catch{}}const floor=rig.calibrateFloor(lastLandmarks);status('Neutralpose kalibriert • '+(floor?'Bodenkontakt kalibriert':'Boden nicht erkannt, Füße vollständig zeigen.'));
 }
 click('calibrate',calibrateLive);
-$('footLock').oninput=()=>{$('footLockValue').textContent=$('footLock').value+'%';};$('legAssist').oninput=()=>{$('legAssistValue').textContent=$('legAssist').value+'%';};
+$('footLock').oninput=()=>{$('footLockValue').textContent=$('footLock').value+'%';};$('legAssist').oninput=()=>{$('legAssistValue').textContent=$('legAssist').value+'%';};for(const id of ['stanceAssist','uprightAssist'])$(id).oninput=()=>{$(id+'Value').textContent=$(id).value+'%';};
 click('profile',()=>{const p=$('profileMode').value;const settings={sport:[.50,.25,30],balanced:[.55,.50,30],stable:[.65,.78,24]}[p];$('conf').value=settings[0];$('smooth').value=settings[1];$('fps').value=settings[2];$('confV').value=settings[0];$('smoothV').value=settings[1];status('Tracking-Profil '+p+' angewendet.')});
 function append(q,t){if(secondQ&&personCount===2&&secondFrames.length<36000&&(!secondFrames.length||t>secondFrames.at(-1).t))secondFrames.push({t,q:secondQ.map(x=>x.slice()),quality:secondQuality});if(frames.length>=36000){if(record)endTake();else if(scanning)cancel=true;status('Maximale Cliplänge erreicht. Aufnahme gespeichert.');return;}if(!q){drops++;return;}if(frames.length&&t<=frames.at(-1).t)return;frames.push({t,q:q.map(x=>x.slice()),quality});idx=op=frames.length-1;}
 function startTake(handsFree=false){guard();if(!source||!pose)throw Error('Kamera oder Video zuerst starten.');if(!newTake(handsFree))return;playing=false;live=true;record=true;recordStart=performance.now();updateLiveUI();if(source==='file')video.play().catch(e=>status(e.message));status('Aufnahme läuft …');}
