@@ -1,9 +1,9 @@
 import {Quaternion,AnimationClip,QuaternionKeyframeTrack} from 'three';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
-export function smoothFrames(frames,amount=0,fps=30){
- amount=clamp(Number(amount)||0,0,1);if(amount===0||frames.length<3)return frames;
+export function smoothFrame(frames,i,amount=0,fps=30){
+ amount=clamp(Number(amount)||0,0,1);const frame=frames[i];if(!frame||amount===0||frames.length<3)return frame;
  const radius=1+Math.round(amount*5),sigma=.025+amount*.105;
- return frames.map((frame,i)=>({...frame,q:frame.q.map((values,b)=>{
+ return {...frame,q:frame.q.map((values,b)=>{
  const center=new Quaternion().fromArray(values).normalize(),before=new Quaternion().fromArray(frames[Math.max(0,i-1)].q[b]),after=new Quaternion().fromArray(frames[Math.min(frames.length-1,i+1)].q[b]);
  const velocity=before.angleTo(after)/Math.max(1/fps,frames[Math.min(frames.length-1,i+1)].t-frames[Math.max(0,i-1)].t);
  const gain=amount*(.95/(1+velocity*.16)+.05);let x=0,y=0,z=0,w=0,total=0;
@@ -13,11 +13,12 @@ export function smoothFrames(frames,amount=0,fps=30){
  const a=new Quaternion().fromArray(frames[j].q[b]).normalize(),sign=center.dot(a)<0?-1:1;
  x+=a.x*weight*sign;y+=a.y*weight*sign;z+=a.z*weight*sign;w+=a.w*weight*sign;total+=weight;}
  return total?center.slerp(new Quaternion(x/total,y/total,z/total,w/total).normalize(),gain).normalize().toArray():center.toArray();
- })}));
+ })};
 }
+export function smoothFrames(frames,amount=0,fps=30){if(!amount||frames.length<3)return frames;return frames.map((_,i)=>smoothFrame(frames,i,amount,fps));}
 export function regularizeFrames(frames,fps){
  if(frames.length<2)return frames;
- const t0=frames[0].t,last=frames.at(-1).t-t0,n=Math.min(36000,Math.floor(last*fps+1e-6)+1),out=[];let j=0;
+ const t0=frames[0].t,last=frames.at(-1).t-t0,n=Math.floor(last*fps+1e-6)+1,out=[];if(n>36000)throw Error('Clip zu lang für Export: maximal 36.000 Frames. Bitte kürzen.');let j=0;
  for(let i=0;i<n;i++){const t=i/fps+t0;while(j+1<frames.length&&frames[j+1].t<t)j++;
  const a=frames[j],b=frames[Math.min(j+1,frames.length-1)],gap=b.t-a.t,u=gap>0?clamp((t-a.t)/gap,0,1):0,fraction=gap>.30?(u>=.999?1:0):u;
  out.push({t:i/fps,q:a.q.map((q,k)=>new Quaternion().fromArray(q).normalize().slerp(new Quaternion().fromArray(b.q[k]).normalize(),fraction).toArray()),quality:gap>.30&&u<.999?0:(a.quality??1)*(1-u)+(b.quality??1)*u});}

@@ -75,3 +75,6 @@ R startet bzw. stoppt die Aufnahme im aktiven Browserfenster. Kein Dialog beim T
 
 ## Alpha 2.2 — Animationsbibliothek und Glättung
 Automatisches Speichern eines Takes in der Sitzung beim Stoppen oder abgeschlossener Videoanalyse; Clips auswählen, umbenennen, aktualisieren, duplizieren oder entfernen. Mehrere Clips desselben Rig-Signaturtyps als eigenständige AnimationClips in einem GLB. Projekt-JSON zur dauerhaften lokalen Sicherung und späteren Wiederaufnahme; Bibliothek ansonsten nur in der aktuellen Sitzung. Editierbarer nicht-destruktiver Glättungsregler (0–100 %, Standard 35 %), zeitgewichtetes Quaternion-Mittel, schnelle Bewegungen weniger stark glätten, kurze Lücken interpolieren, lange Trackingausfälle halten. Rohdaten unverändert, Glättung in Vorschau und Export. Kein physischer Kamera- oder Godot-Test; In-place, keine Fuß-IK oder Fingerverfolgung.
+
+### 2.2.1
+On-demand Einzelbildglättung mit begrenztem Cache für lange Clips, Sicherung beim Kamerastopp/Trackingfehler, vollständige Undo-Metadaten, kompatible Rig-Clips gemeinsam exportieren, expliziter Exportfehler statt stiller Kürzung bei über 36.000 Frames. Exporttest prüft mehrere echte GLB-Animationen.
