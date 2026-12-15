@@ -1,4 +1,4 @@
-# KREISKICKER Motion Capture Studio — Alpha 1.2
+# KREISKICKER Motion Capture Studio — Alpha 1.4
 
 Browserbasiertes lokales Motion Capture für Godot 4 und Mixamo-GLB-Rigs.
 
@@ -41,3 +41,10 @@ Abhängigkeiten: Three.js 0.169.0, MediaPipe Tasks Vision 0.10.22-rc.20250304. I
 - Diagnose zeigt Trackingqualität pro Körperpartie, berechnete/gehaltene Bones und KI-Latenz. Nach Trackingverlust bleibt die letzte Pose sichtbar; die Rückkehr wird begrenzt geglättet. Schwache Frames werden nicht als neue Aufnahme-Frames gespeichert.
 - Videoanalyse verwendet Quellzeit statt Rechnergeschwindigkeit für die Rig-Filterung. Live-Analyse passt ihr Tempo an die Erkennungslatenz an.
 - Für schnelle Fußballbewegungen Sport, für ruhige Posen Stable. Bei fehlenden Hand-/Fußdetails Original-Rig und Mapping kontrollieren. Kein garantierter Bodenkontakt, keine exakte Fingerpose, kein Root-Motion-Tracking. Webcam-/Godot-Tests mit Originalrig stehen aus.
+
+## Alpha 1.4 — Live Capture
+- Live-Vorschau ohne Aufnahme: Live-Kamera starten; erst bei gewünschtem Take Aufnahme drücken. Status zeigt Kamera aus, KI lädt, Live, Pause oder Aufnahme.
+- Front-/Rückkamera wechseln, Live-Vorschau pausieren und fortsetzen. Kameraberechtigung wird vor dem KI-Download angefordert; alternative Kamera-Constraints bei Gerätefehlern.
+- Neue Videoframes statt wiederholter Analyse desselben Bildes (requestVideoFrameCallback, mit Browser-Fallback). Auto-Eingangsauflösung 480/640 längste Kante, High bis 960; 3D-Rendering auf 30 FPS begrenzt, Pixeldichte reduziert. Verarbeitung bleibt lokal; die tatsächlich erreichbare Rate hängt von Gerät und Modell ab.
+- Gesichtsorientierung aus Nase und Ohren, weniger rekursive Matrixupdates; synthetischer Rig-Regressionstest prüft Kalibrierung, Armhebung, gehaltene verdeckte Gelenke und Quaternionen. Der Pages-Build führt npm test aus.
+- Pages-Quelle GitHub Actions. Aktueller Deployment-Status im Actions-Tab. Keine echte Webcam-Messung, kein Original-Kreiskicker-Rig-Test in dieser Umgebung.
