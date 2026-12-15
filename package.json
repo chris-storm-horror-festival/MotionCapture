@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node tests/rig.test.mjs && node tests/voice.test.mjs && node tests/keyboard.test.mjs"
+    "test": "node tests/rig.test.mjs && node tests/voice.test.mjs && node tests/keyboard.test.mjs && node tests/clips.test.mjs"
   },
   "dependencies": {
     "three": "0.169.0"

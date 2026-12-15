@@ -72,3 +72,6 @@ Der Button fordert getUserMedia({audio:true,video:false}) direkt an. Freigabesta
 
 ## Alpha 2.1 — Tastatursteuerung
 R startet bzw. stoppt die Aufnahme im aktiven Browserfenster. Kein Dialog beim Tastaturstart; vorhandener Take landet im Rückgängig-Verlauf. Gedrückthalten, Eingabefelder und System-Tastenkombinationen lösen keine Aufnahme aus. Große Anzeige wechselt zwischen R · AUFNEHMEN und R · STOPPEN. Kamera und KI müssen bereit sein. Sprachsteuerung, Original-Rig und Kopf-Tracking bleiben unverändert.
+
+## Alpha 2.2 — Animationsbibliothek und Glättung
+Automatisches Speichern eines Takes in der Sitzung beim Stoppen oder abgeschlossener Videoanalyse; Clips auswählen, umbenennen, aktualisieren, duplizieren oder entfernen. Mehrere Clips desselben Rig-Signaturtyps als eigenständige AnimationClips in einem GLB. Projekt-JSON zur dauerhaften lokalen Sicherung und späteren Wiederaufnahme; Bibliothek ansonsten nur in der aktuellen Sitzung. Editierbarer nicht-destruktiver Glättungsregler (0–100 %, Standard 35 %), zeitgewichtetes Quaternion-Mittel, schnelle Bewegungen weniger stark glätten, kurze Lücken interpolieren, lange Trackingausfälle halten. Rohdaten unverändert, Glättung in Vorschau und Export. Kein physischer Kamera- oder Godot-Test; In-place, keine Fuß-IK oder Fingerverfolgung.

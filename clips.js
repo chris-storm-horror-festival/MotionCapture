@@ -1,0 +1,33 @@
+import {Quaternion,AnimationClip,QuaternionKeyframeTrack} from 'three';
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+export function smoothFrames(frames,amount=0,fps=30){
+ amount=clamp(Number(amount)||0,0,1);if(amount===0||frames.length<3)return frames;
+ const radius=1+Math.round(amount*5),sigma=.025+amount*.105;
+ return frames.map((frame,i)=>({...frame,q:frame.q.map((values,b)=>{
+ const center=new Quaternion().fromArray(values).normalize(),before=new Quaternion().fromArray(frames[Math.max(0,i-1)].q[b]),after=new Quaternion().fromArray(frames[Math.min(frames.length-1,i+1)].q[b]);
+ const velocity=before.angleTo(after)/Math.max(1/fps,frames[Math.min(frames.length-1,i+1)].t-frames[Math.max(0,i-1)].t);
+ const gain=amount*(.95/(1+velocity*.16)+.05);let x=0,y=0,z=0,w=0,total=0;
+ for(let j=Math.max(0,i-radius);j<=Math.min(frames.length-1,i+radius);j++){
+ const delta=frames[j].t-frame.t;if(Math.abs(delta)>sigma*3)continue;
+ const weight=Math.exp(-.5*(delta/sigma)**2)*(.35+.65*clamp(frames[j].quality??1,0,1));
+ const a=new Quaternion().fromArray(frames[j].q[b]).normalize(),sign=center.dot(a)<0?-1:1;
+ x+=a.x*weight*sign;y+=a.y*weight*sign;z+=a.z*weight*sign;w+=a.w*weight*sign;total+=weight;}
+ return total?center.slerp(new Quaternion(x/total,y/total,z/total,w/total).normalize(),gain).normalize().toArray():center.toArray();
+ })}));
+}
+export function regularizeFrames(frames,fps){
+ if(frames.length<2)return frames;
+ const t0=frames[0].t,last=frames.at(-1).t-t0,n=Math.min(36000,Math.floor(last*fps+1e-6)+1),out=[];let j=0;
+ for(let i=0;i<n;i++){const t=i/fps+t0;while(j+1<frames.length&&frames[j+1].t<t)j++;
+ const a=frames[j],b=frames[Math.min(j+1,frames.length-1)],gap=b.t-a.t,u=gap>0?clamp((t-a.t)/gap,0,1):0,fraction=gap>.30?(u>=.999?1:0):u;
+ out.push({t:i/fps,q:a.q.map((q,k)=>new Quaternion().fromArray(q).normalize().slerp(new Quaternion().fromArray(b.q[k]).normalize(),fraction).toArray()),quality:gap>.30&&u<.999?0:(a.quality??1)*(1-u)+(b.quality??1)*u});}
+ if(out.at(-1).t<last-1e-6&&out.length<36000)out.push({...frames.at(-1),t:last});return out;
+}
+export function validFrames(frames,count){return Array.isArray(frames)&&frames.length>0&&frames.length<=36000&&frames.every((f,i)=>Number.isFinite(f.t)&&f.t>=0&&(!i||f.t>frames[i-1].t)&&Array.isArray(f.q)&&f.q.length===count&&f.q.every(q=>Array.isArray(q)&&q.length===4&&q.every(Number.isFinite)&&Math.hypot(...q)>.01));}
+export function uniqueClipName(label,used){let base=String(label||'Kreiskicker_Take').trim().replace(/[^a-zA-Z0-9_-]/g,'_').slice(0,80)||'Kreiskicker_Take',name=base,n=2;while(used.has(name))name=base+'_'+n++;used.add(name);return name;}
+export function makeAnimation(clip,bones,used){
+ const f=regularizeFrames(smoothFrames(clip.frames,clip.smooth,clip.fps),clip.fps),times=f.map(x=>x.t);
+ const tracks=bones.map((b,i)=>new QuaternionKeyframeTrack(b.uuid+'.quaternion',times,f.flatMap(x=>x.q[i])));
+ for(const track of tracks)for(let i=4;i<track.values.length;i+=4){let dot=0;for(let j=0;j<4;j++)dot+=track.values[i+j]*track.values[i-4+j];if(dot<0)for(let j=0;j<4;j++)track.values[i+j]*=-1;}
+ return new AnimationClip(uniqueClipName(clip.name,used),Math.max(1/clip.fps,times.at(-1)),tracks);
+}
