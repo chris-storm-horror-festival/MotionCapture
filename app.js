@@ -2,7 +2,7 @@ import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
-import {referenceRig,Rig,roles,getBones,mixFrame,averageFrames,spec} from './rig.js';
+import {referenceRig,Rig,roles,getBones,mixFrame,averageFrames,spec} from './rig.js?v=1.2';
 const $=s=>document.getElementById(s),video=$('video'),canvas=$('overlay'),ctx=canvas.getContext('2d'),tl=$('timeline'),tc=tl.getContext('2d');
 const status=s=>{$('status').textContent=s;$('log').textContent=new Date().toLocaleTimeString()+' '+s+'\n'+$('log').textContent.slice(0,3500)};
 const click=(s,f)=>$(s).onclick=async()=>{try{await f()}catch(e){status(e.message||String(e));console.error(e)}};
