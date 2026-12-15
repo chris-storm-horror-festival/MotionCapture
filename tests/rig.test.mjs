@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as T from 'three';
-import {Rig,referenceRig,roles} from '../rig.js';
+import {Rig,referenceRig,kreiskickerRig,kreiskickerBones,roles} from '../rig.js';
 const root=referenceRig(),rig=new Rig(root);
 assert.equal(rig.bones.length,roles.length);
 const p=Array.from({length:33},()=>({x:0,y:0,z:0,visibility:1,presence:1}));
@@ -26,3 +26,7 @@ rig.resetTracking(true);p[13].visibility=p[11].visibility=1;
 finite(rig.pose(p,p,.55,.3,1/30));
 assert(rig.metrics.solved>0);
 console.log('PASS: reference rig, calibration, raised arm, occlusion hold, reacquisition and normalized finite rotations.');
+
+const original=new Rig(kreiskickerRig());assert.equal(original.bones.length,49);assert.deepEqual(original.names(),kreiskickerBones.map(b=>b[0]));for(let i=0;i<49;i++){const [n,parent,pos,rot]=kreiskickerBones[i],bone=original.bones[i];assert.equal(bone.parent.isBone?bone.parent.name:null,parent<0?null:kreiskickerBones[parent][0]);assert(bone.position.distanceTo(new T.Vector3(...pos))<1e-8);assert(Math.abs(bone.quaternion.dot(new T.Quaternion(...rot)))>0.99999999);}
+original.calibrate(p);for(let i=0;i<60;i++){const q=original.pose(p,p,.55,.3,1/30);assert.equal(q.length,49);for(const x of q){assert(x.every(Number.isFinite));assert(Math.abs(Math.hypot(...x)-1)<1e-5);}}
+console.log('PASS: original 49-bone Kreiskicker hierarchy, rest transforms and retargeting.');
