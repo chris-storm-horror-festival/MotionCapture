@@ -1,0 +1,3 @@
+import assert from 'node:assert/strict';
+import {PoseSlots,describePose} from '../dual.js';
+const p=(x,size=.15)=>({x,y:.5,size,quality:.9});const slots=new PoseSlots();let a=p(.2),b=p(.8);assert.deepEqual(slots.assign([b,a],0,2),[a,b]);a=p(.24);b=p(.76);assert.deepEqual(slots.assign([b,a],.1,2),[a,b]);assert.deepEqual(slots.assign([b],.2,2),[null,b]);a=p(.28);assert.deepEqual(slots.assign([a,b],.3,2),[a,b]);assert.deepEqual(slots.assign([],1.5,2),[null,null]);assert.deepEqual(slots.assign([p(.7)],1.6,1),[p(.7)]);const l=Array.from({length:33},(_,i)=>({x:i%2?.3:.5,y:.5,z:0,visibility:1}));assert(describePose(l,l));assert.equal(describePose([],[]),null);console.log('PASS: independent pose slots, reversed detector order, missing person, reacquisition, single mode.');
