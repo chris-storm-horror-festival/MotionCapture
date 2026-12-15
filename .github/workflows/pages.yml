@@ -5,34 +5,55 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 concurrency:
   group: motioncapture-pages
   cancel-in-progress: false
 jobs:
-  publish:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - name: Prepare static website (no ZIP download)
+      - uses: actions/configure-pages@v5
+      - name: Prepare and validate static website
         run: |
           set -eu
           mkdir -p _site/godot
           cp index.html app.js rig.js .nojekyll _site/
           cp godot/mocap_take_importer.gd _site/godot/
           test -s _site/index.html
-          test -s _site/app.js
-          test -s _site/rig.js
           node --input-type=module --check < _site/app.js
           node --input-type=module --check < _site/rig.js
-      - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
+          name: github-pages
+          retention-days: 7
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Verify uploaded Pages artifact is visible
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          for attempt in $(seq 1 24); do
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '[.artifacts[] | select(.name == "github-pages" and .expired == false)] | length' || echo 0)
+            if [ "$count" = "1" ]; then
+              echo "Pages artifact is visible and ready."
+              exit 0
+            fi
+            echo "Artifact not visible yet (attempt $attempt/24)."
+            sleep 5
+          done
+          echo "::error::Pages artifact is still unavailable in the GitHub API."
+          exit 1
       - name: Deploy website to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
