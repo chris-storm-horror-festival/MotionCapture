@@ -1,0 +1,34 @@
+# KREISKICKER Motion Capture Studio — Alpha 1.1
+
+Browserbasiertes lokales Motion Capture für Godot 4 und Mixamo-GLB-Rigs.
+
+## Start mit GitHub Pages
+1. Repository Settings > Pages.
+2. Build and deployment: Deploy from a branch.
+3. Branch: main, Ordner: / (root), Save.
+4. Sobald GitHub Pages bereit ist, die dort angezeigte HTTPS-Adresse öffnen.
+Alternativ lokal: im Repository-Ordner `python -m http.server 8000`, dann http://localhost:8000 im Browser aufrufen. Nicht per file:// öffnen.
+
+## Aufnahme
+- Demo prüft die Timeline ohne Webcam.
+- Live-Kamera starten, Kameraberechtigung erlauben, gesamten Körper einschließlich Füße im Bild halten. Gut beleuchteter, ruhiger Hintergrund. Nur eine Person.
+- Frontal, aufrecht stehen und Neutralpose kalibrieren drücken. Dies kalibriert die horizontale Orientierung, nicht die Anatomie.
+- Lite für schwächere Geräte, Full als Standard, Heavy für langsamere/genauere Analyse.
+- Bei Sprüngen Konfidenz erhöhen; für schnelle Schüsse die Glättung reduzieren. Vorschau-Spiegelung verändert nicht die exportierten Körperseiten.
+- Aufnahme starten, Bewegung ausführen, Stop. Alternativ ein lokales MP4/unterstütztes Video laden und frameweise analysieren.
+- Timeline: IN/OUT, schneiden, Frame löschen, Undo, Bone-Rotation in Grad für Frame oder Bereich, Glättung und Loop-Übergang.
+
+## Originales Kreiskicker-Rig
+Importiere dein geriggtes Spieler-GLB (nicht nur OBJ/ungeriggtes Mesh). Mixamo-Bone-Namen werden automatisch erkannt; andere Namen im Mapping manuell zuweisen. Das mitgelieferte Rig ist ein generisches Mixamo-artiges Referenzskelett, kein Original-Kreiskicker-Modell. Das Original war nicht verfügbar. Rest-Pose und Knochenhierarchie bleiben beim Export erhalten. Nicht zugeordnete Bones werden nicht animiert. Nutze das Modell in seiner unveränderten Rest-Pose.
+
+## Godot 4
+Animiertes GLB exportieren und in Godot importieren. AnimationPlayer bzw. AnimationLibrary im importierten Modell prüfen; für bestehende Spieler dieselbe Rest-Pose, Bone-Namen und Hierarchie verwenden. JSON enthält lokale absolute Quaternionen und Rest-Transforms. Der optionale Importer godot/mocap_take_importer.gd bricht bei Rest-Transform-Abweichungen ab. BVH nur für das mitgelieferte Referenzrig, in Zentimetern.
+
+## Tracking Alpha 1.1
+- MediaPipe Pose Landmarker: 33 Körperpunkte, Weltkoordinaten, GPU/CPU-Fallback.
+- Per-Joint-Konfidenz, adaptiver Landmark-Filter, Quaternion-Glättung, Halten unsicherer Gelenke und Torso-/Beckenorientierung aus mehreren Punkten.
+- In-place-Animation: keine globale Laufdistanz, keine Foot-Lock-IK, kein vollständiges Fingertracking. Verdeckungen, Bodenkontakt, schnelle Drehungen und Bewegungen auf dem Boden bleiben bei einer Kamera schwierig. Die Messung ist geschätzt, kein optisches Mehrkamerasystem.
+- Aufnahme-FPS ist ein Zielwert; verworfene Frames werden gezählt. Video und Modell werden lokal verarbeitet, externe Bibliotheken und KI-Gewichte über CDN geladen.
+- Browser-, iPhone-Webcam- und Godot-Laufzeittests sind noch erforderlich; diese Alpha ist keine validierte Produktionslösung.
+
+Abhängigkeiten: Three.js 0.169.0, MediaPipe Tasks Vision 0.10.22-rc.20250304. Internetverbindung erforderlich. Kamera nur auf HTTPS oder localhost.
