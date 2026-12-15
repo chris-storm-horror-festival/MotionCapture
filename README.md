@@ -1,4 +1,4 @@
-# KREISKICKER Motion Capture Studio — Alpha 1.1
+# KREISKICKER Motion Capture Studio — Alpha 1.2
 
 Browserbasiertes lokales Motion Capture für Godot 4 und Mixamo-GLB-Rigs.
 
@@ -24,7 +24,7 @@ Importiere dein geriggtes Spieler-GLB (nicht nur OBJ/ungeriggtes Mesh). Mixamo-B
 ## Godot 4
 Animiertes GLB exportieren und in Godot importieren. AnimationPlayer bzw. AnimationLibrary im importierten Modell prüfen; für bestehende Spieler dieselbe Rest-Pose, Bone-Namen und Hierarchie verwenden. JSON enthält lokale absolute Quaternionen und Rest-Transforms. Der optionale Importer godot/mocap_take_importer.gd bricht bei Rest-Transform-Abweichungen ab. BVH nur für das mitgelieferte Referenzrig, in Zentimetern.
 
-## Tracking Alpha 1.1
+## Tracking Alpha 1.2
 - MediaPipe Pose Landmarker: 33 Körperpunkte, Weltkoordinaten, GPU/CPU-Fallback.
 - Per-Joint-Konfidenz, adaptiver Landmark-Filter, Quaternion-Glättung, Halten unsicherer Gelenke und Torso-/Beckenorientierung aus mehreren Punkten.
 - In-place-Animation: keine globale Laufdistanz, keine Foot-Lock-IK, kein vollständiges Fingertracking. Verdeckungen, Bodenkontakt, schnelle Drehungen und Bewegungen auf dem Boden bleiben bei einer Kamera schwierig. Die Messung ist geschätzt, kein optisches Mehrkamerasystem.
@@ -32,3 +32,12 @@ Animiertes GLB exportieren und in Godot importieren. AnimationPlayer bzw. Animat
 - Browser-, iPhone-Webcam- und Godot-Laufzeittests sind noch erforderlich; diese Alpha ist keine validierte Produktionslösung.
 
 Abhängigkeiten: Three.js 0.169.0, MediaPipe Tasks Vision 0.10.22-rc.20250304. Internetverbindung erforderlich. Kamera nur auf HTTPS oder localhost.
+
+## Update Alpha 1.2 — Kamera und Retargeting
+- Sport, Balanced und Stable: vorkonfigurierte Konfidenz, Glättung und Aufnahme-FPS.
+- Framezeitbasierte adaptive Filterung, Landmark-Hysterese, Ablehnung einzelner Ausreißer, kontrollierte Wiedererkennung nach Trackingverlust.
+- Hüft- und Schulterorientierung getrennt berechnet, Rotation über die Wirbelsäule verteilt. Terminal-Bone-Fallback für Mixamo-Varianten ohne Hand-/Kopf-Endbone; Handflächen-Roll nur bei vorhandenen Fingerknochen und ausreichender Sichtbarkeit, Fuß-Roll aus Knöchel/Ferse geschätzt.
+- Neutralpose aus 5–12 hochwertigen Frames: frontal und aufrecht stehen, nicht bewegen, dann kalibrieren. Die Kalibrierung betrifft die Blickrichtung.
+- Diagnose zeigt Trackingqualität pro Körperpartie, berechnete/gehaltene Bones und KI-Latenz. Nach Trackingverlust bleibt die letzte Pose sichtbar; die Rückkehr wird begrenzt geglättet. Schwache Frames werden nicht als neue Aufnahme-Frames gespeichert.
+- Videoanalyse verwendet Quellzeit statt Rechnergeschwindigkeit für die Rig-Filterung. Live-Analyse passt ihr Tempo an die Erkennungslatenz an.
+- Für schnelle Fußballbewegungen Sport, für ruhige Posen Stable. Bei fehlenden Hand-/Fußdetails Original-Rig und Mapping kontrollieren. Kein garantierter Bodenkontakt, keine exakte Fingerpose, kein Root-Motion-Tracking. Webcam-/Godot-Tests mit Originalrig stehen aus.
