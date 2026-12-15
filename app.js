@@ -1,3 +1,4 @@
+import {openLibrary,readLibrary,writeLibrary,isStoredClip} from './storage.js?v=2.6';
 import {smoothFrame,smoothFrames,regularizeFrames,validFrames,makeAnimation} from './clips.js?v=2.2.1';
 import {attachRecordShortcut} from './keyboard.js?v=2.1';
 import {attachVoice} from './voice.js?v=1.9';
@@ -6,6 +7,16 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
 import {referenceRig,kreiskickerRig,kreiskickerBones,Rig,roles,getBones,mixFrame,averageFrames,spec} from './rig.js?v=2.5';
+let libraryDb=null,storedClips=[],storageError='',pendingWrites=0,writeFailed=false;
+try{libraryDb=await openLibrary();storedClips=(await readLibrary(libraryDb)).filter(c=>isStoredClip(c,validFrames)).sort((a,b)=>(a.savedAt||0)-(b.savedAt||0));}catch(e){storageError=e.message||String(e);libraryDb=null;}
+function storageStatus(msg){document.getElementById('storageStatus').textContent=msg;}
+function persistClips(put=[],remove=[]){
+ if(!libraryDb){storageStatus('Nur Sitzung • Projekt-JSON sichern');return;}
+ pendingWrites++;storageStatus('Lokale Sicherung läuft …');
+ // Start the transaction immediately: no deferred debounce can lose the last completed take.
+ writeLibrary(libraryDb,{put,remove}).catch(e=>{writeFailed=true;storageStatus('Sicherung fehlgeschlagen: '+(e.message||e)+' • Projekt-JSON sichern');}).finally(()=>{pendingWrites--;if(!pendingWrites&&!writeFailed)storageStatus('✓ Lokal auf diesem Mac gespeichert');});
+}
+
 const $=s=>document.getElementById(s),video=$('video'),canvas=$('overlay'),ctx=canvas.getContext('2d'),tl=$('timeline'),tc=tl.getContext('2d');
 const status=s=>{$('status').textContent=s;$('log').textContent=new Date().toLocaleTimeString()+' '+s+'\n'+$('log').textContent.slice(0,3500)};
 const click=(s,f)=>$(s).onclick=async()=>{try{await f()}catch(e){status(e.message||String(e));console.error(e)}};
@@ -18,7 +29,7 @@ const inferenceCanvas=document.createElement('canvas'),inferenceCtx=inferenceCan
 const hasVideoFrames=typeof video.requestVideoFrameCallback==='function';
 let rig,root,helper,reference=true,frames=[],fps=30,idx=0,ip=0,op=0,undo=[],source='',stream=null,url=null,pose=null,vision=null,modelKey='',initPromise=null,record=false,live=false,playing=false,scanning=false,cancel=false,busy=false,lastTime=-1,lastDetect=0,stamp=0,recordStart=0,lastSlot=-1,drops=0,playStart=0,playOffset=0,quality=0,lastWorld=null,lastLandmarks=null;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
-let clips=[],activeClipId=null,clipSerial=0,editSmooth=.35,previewCache=null,previewSource=null,previewAmount=-1;
+let clips=storedClips,activeClipId=null,clipSerial=storedClips.reduce((n,c)=>Math.max(n,Number(/^Take_(\d+)$/.exec(c.name)?.[1])||0),0),editSmooth=.35,previewCache=null,previewSource=null,previewAmount=-1;
 function invalidatePreview(){previewCache=null;}
 function previewFrame(i){if(!previewCache||previewSource!==frames||previewAmount!==editSmooth){previewCache=new Map();previewSource=frames;previewAmount=editSmooth;}if(!previewCache.has(i)){if(previewCache.size>=120)previewCache.clear();previewCache.set(i,smoothFrame(frames,i,editSmooth,fps));}return previewCache.get(i);}
 function refresh(){const n=frames.length;$('count').textContent=n;$('drops').textContent=drops;$('seek').max=Math.max(0,n-1);$('seek').value=idx;$('time').textContent=(frames[idx]?.t||0).toFixed(2)+' s';$('range').textContent='IN '+ip+' / OUT '+op;drawTimeline();}
@@ -26,16 +37,16 @@ function drawTimeline(){const w=tl.clientWidth,h=tl.clientHeight;if(!w||!h)retur
 new ResizeObserver(()=>{const el=$('viewport');renderer.setSize(el.clientWidth,el.clientHeight,false);camera.aspect=el.clientWidth/Math.max(1,el.clientHeight);camera.updateProjectionMatrix();drawTimeline()}).observe($('viewport'));
 function mapping(){const wrap=$('map');wrap.replaceChildren();for(const role of roles){const l=document.createElement('label'),s=document.createElement('select');s.dataset.role=role;l.textContent=role;s.append(new Option('— Nicht zugeordnet —','-1'),...rig.bones.map((b,i)=>new Option(b.name,i)));s.value=String(rig.bones.indexOf(rig.map[role]));l.append(s);wrap.append(l)}$('bone').replaceChildren(...rig.bones.map((b,i)=>new Option(b.name,i)));$('rigInfo').textContent=(root.userData.kreiskickerOriginal?'KREISKICKER GOLD • Original-Rig':reference?'Mixamo Referenz':'Importiertes GLB')+' • '+rig.bones.length+' Bones • '+roles.filter(r=>rig.map[r]).length+'/'+roles.length+' zugeordnet';}
 function visibility(){helper.visible=$('bones').checked;root.traverse(o=>{if(o.isMesh)o.visible=$('mesh').checked});}
-function setRig(obj,ref){if(!getBones(obj).length)throw Error('Das GLB enthält keine Bones.');if(root){scene.remove(root,helper);helper.dispose();root.traverse(o=>{if(o.isMesh){o.geometry?.dispose();for(const m of Array.isArray(o.material)?o.material:[o.material])m?.dispose()}})}root=obj;reference=ref;scene.add(root);rig=new Rig(root);helper=new T.SkeletonHelper(root);helper.material.depthTest=false;helper.renderOrder=10;scene.add(helper);frames=[];undo=[];activeClipId=null;invalidatePreview();idx=ip=op=0;playing=false;mapping();visibility();const box=new T.Box3().setFromObject(root),size=box.getSize(new T.Vector3()),c=box.getCenter(new T.Vector3()),h=Math.max(size.x,size.y,size.z,.5);controls.target.copy(c);camera.position.copy(c).add(new T.Vector3(h*.65,h*.25,h*1.65));camera.near=Math.max(.001,h/1000);camera.far=Math.max(100,h*50);camera.updateProjectionMatrix();controls.update();refresh();renderLibrary();}
+function setRig(obj,ref){if(!getBones(obj).length)throw Error('Das GLB enthält keine Bones.');if(root){if(frames.length)saveClip(false);scene.remove(root,helper);helper.dispose();root.traverse(o=>{if(o.isMesh){o.geometry?.dispose();for(const m of Array.isArray(o.material)?o.material:[o.material])m?.dispose()}})}root=obj;reference=ref;scene.add(root);rig=new Rig(root);helper=new T.SkeletonHelper(root);helper.material.depthTest=false;helper.renderOrder=10;scene.add(helper);frames=[];undo=[];activeClipId=null;invalidatePreview();idx=ip=op=0;playing=false;mapping();visibility();const box=new T.Box3().setFromObject(root),size=box.getSize(new T.Vector3()),c=box.getCenter(new T.Vector3()),h=Math.max(size.x,size.y,size.z,.5);controls.target.copy(c);camera.position.copy(c).add(new T.Vector3(h*.65,h*.25,h*1.65));camera.near=Math.max(.001,h/1000);camera.far=Math.max(100,h*50);camera.updateProjectionMatrix();controls.update();refresh();renderLibrary();}
 function guard(){if(record||scanning||busy)throw Error('Aufnahme oder Analyse zuerst stoppen.');}
 function editGuard(){guard();if(!frames.length)throw Error('Kein Take vorhanden.');playing=false;live=false;}
 function stash(){invalidatePreview();undo.push({frames:structuredClone(frames),fps,idx,ip,op,activeClipId,editSmooth,takeName:$('name').value,loop:$('loop').checked});if(undo.length>8)undo.shift();}
 function newTake(handsFree=false){if(frames.length){saveClip(false);stash();}activeClipId=null;frames=[];invalidatePreview();$('name').value='Take_'+String(++clipSerial).padStart(3,'0');fps=Number($('fps').value);idx=ip=op=0;drops=0;lastSlot=-1;rig.resetTracking(true);resetCaptureState();refresh();return true;}
 function show(){live=false;updateLiveUI();if(frames[idx])rig.apply(previewFrame(idx).q);refresh();}
-click('genericRig',()=>{guard();if(!frames.length||confirm('Take verwerfen?'))setRig(referenceRig(),true)});
-click('reference',()=>{guard();if(!frames.length||confirm('Take verwerfen?'))setRig(kreiskickerRig(),false)});
-change('rigFile',async e=>{guard();const f=e.target.files[0];if(!f)return;if(frames.length&&!confirm('Take verwerfen?'))return;busy=true;try{const gltf=await new GLTFLoader().parseAsync(await f.arrayBuffer(),'');setRig(gltf.scene,false);status('Rig geladen. Mapping kontrollieren.')}finally{busy=false;e.target.value=''}});
-click('remap',()=>{guard();if(frames.length&&!confirm('Take verwerfen?'))return;const map=Object.fromEntries([...$('map').querySelectorAll('select')].map(s=>[s.dataset.role,rig.bones[Number(s.value)]||null]));const mapped=Object.values(map).filter(Boolean);if(new Set(mapped).size!==mapped.length)throw Error('Jeder Bone darf nur einer Rolle zugeordnet sein.');rig.reset();rig=new Rig(root,map);frames=[];undo=[];activeClipId=null;invalidatePreview();idx=ip=op=0;mapping();refresh();renderLibrary();status('Mapping übernommen.')});
+click('genericRig',()=>{guard();setRig(referenceRig(),true)});
+click('reference',()=>{guard();setRig(kreiskickerRig(),false)});
+change('rigFile',async e=>{guard();const f=e.target.files[0];if(!f)return;busy=true;try{const gltf=await new GLTFLoader().parseAsync(await f.arrayBuffer(),'');setRig(gltf.scene,false);status('Rig geladen. Mapping kontrollieren.')}finally{busy=false;e.target.value=''}});
+click('remap',()=>{guard();if(frames.length)saveClip(false);const map=Object.fromEntries([...$('map').querySelectorAll('select')].map(s=>[s.dataset.role,rig.bones[Number(s.value)]||null]));const mapped=Object.values(map).filter(Boolean);if(new Set(mapped).size!==mapped.length)throw Error('Jeder Bone darf nur einer Rolle zugeordnet sein.');rig.reset();rig=new Rig(root,map);frames=[];undo=[];activeClipId=null;invalidatePreview();idx=ip=op=0;mapping();refresh();renderLibrary();status('Mapping übernommen.')});
 $('bones').onchange=$('mesh').onchange=visibility;
 function mirror(){const t=$('mirror').checked?'scaleX(-1)':'';video.style.transform=t;canvas.style.transform=t;}$('mirror').onchange=mirror;mirror();
 $('conf').oninput=()=>$('confV').value=$('conf').value;$('smooth').oninput=()=>$('smoothV').value=$('smooth').value;
@@ -181,7 +192,7 @@ function playTake(restart=false){editGuard();if(source==='file')video.pause();if
 click('play',()=>playTake());
 click('pause',()=>{playing=false;live=false});click('prev',()=>{editGuard();idx=Math.max(0,idx-1);show()});click('next',()=>{editGuard();idx=Math.min(frames.length-1,idx+1);show()});click('in',()=>{editGuard();ip=Math.min(idx,op);refresh()});click('out',()=>{editGuard();op=Math.max(idx,ip);refresh()});
 function normalize(){invalidatePreview();const t=frames[0]?.t||0;frames.forEach(f=>f.t-=t);idx=ip=0;op=Math.max(0,frames.length-1);show()}
-click('trim',()=>{editGuard();stash();frames=frames.slice(ip,op+1);normalize()});click('delete',()=>{editGuard();stash();const delta=idx+1<frames.length?frames[idx+1].t-frames[idx].t:1/fps;frames.splice(idx,1);for(let i=idx;i<frames.length;i++)frames[i].t-=delta;normalize()});function restoreTake(){guard();if(!undo.length)throw Error('Keine vorherige Aufnahme verfügbar.');playing=false;const saved=undo.pop();({frames,fps,idx,ip,op,activeClipId,editSmooth}=saved);$('name').value=saved.takeName;$('loop').checked=saved.loop;$('fps').value=String(fps);invalidatePreview();syncSmooth();show();renderLibrary();if(activeClipId&&!clips.some(c=>c.id===activeClipId)&&frames.length)saveClip(false);status('Vorheriger Stand wiederhergestellt.');}
+click('trim',()=>{editGuard();stash();frames=frames.slice(ip,op+1);normalize()});click('delete',()=>{editGuard();stash();const delta=idx+1<frames.length?frames[idx+1].t-frames[idx].t:1/fps;frames.splice(idx,1);for(let i=idx;i<frames.length;i++)frames[i].t-=delta;normalize()});function restoreTake(){guard();if(!undo.length)throw Error('Keine vorherige Aufnahme verfügbar.');playing=false;const saved=undo.pop();({frames,fps,idx,ip,op,activeClipId,editSmooth}=saved);$('name').value=saved.takeName;$('loop').checked=saved.loop;$('fps').value=String(fps);invalidatePreview();syncSmooth();show();renderLibrary();if(frames.length)saveClip(false);status('Vorheriger Stand wiederhergestellt.');}
 click('undo',restoreTake);
 function rotate(range){editGuard();stash();const i=Number($('bone').value),r=['rx','ry','rz'].map(k=>T.MathUtils.degToRad(clamp(Number($(k).value)||0,-180,180))),q=new T.Quaternion().setFromEuler(new T.Euler(...r));for(let j=range?ip:idx;j<=(range?op:idx);j++)frames[j].q[i]=new T.Quaternion().fromArray(frames[j].q[i]).multiply(q).normalize().toArray();show()}
 click('edit',()=>rotate(false));click('editRange',()=>rotate(true));click('smoothTake',()=>{editGuard();stash();const sm=averageFrames(frames.slice(ip,op+1),Number($('window').value));frames.splice(ip,sm.length,...sm);show();status('Take geglättet.')});click('loopFix',()=>{editGuard();if(op-ip<4)throw Error('Mindestens 5 Frames.');stash();const n=Math.min(Math.floor((op-ip)/2),Math.max(2,Math.round(fps*.2))),mid=mixFrame(frames[ip].q,frames[op].q,.5);for(let i=0;i<n;i++){frames[ip+i].q=mixFrame(frames[ip+i].q,mid,1-i/n);frames[op-i].q=mixFrame(frames[op-i].q,mid,1-i/n)}show();status('Loop-Übergang geglättet.')});
@@ -207,7 +218,7 @@ function voiceCommand(cmd){
  case 'start': if(record)return 'Aufnahme läuft bereits';startTake(true);return '● Aufnahme gestartet';
  case 'stop': if(!record)return 'Keine laufende Aufnahme';endTake();return '■ Aufnahme gestoppt';
  case 'show': if(record)endTake();playTake(true);return '▶ Aufnahme wird gezeigt';
- case 'erase': if(record)endTake();guard();if(!frames.length)throw Error('Keine Aufnahme zum Löschen.');stash();if(activeClipId)clips=clips.filter(c=>c.id!==activeClipId);activeClipId=null;renderLibrary();frames=[];idx=ip=op=drops=0;playing=false;live=false;rig.reset();refresh();if(source)resumeLive();status('Take gelöscht. Rückgängig möglich.');return 'Aufnahme gelöscht • „Rückgängig“ stellt sie wieder her';
+ case 'erase': if(record)endTake();guard();if(!frames.length)throw Error('Keine Aufnahme zum Löschen.');stash();if(activeClipId){clips=clips.filter(c=>c.id!==activeClipId);persistClips([],[activeClipId]);}activeClipId=null;renderLibrary();frames=[];idx=ip=op=drops=0;playing=false;live=false;rig.reset();refresh();if(source)resumeLive();status('Take gelöscht. Rückgängig möglich.');return 'Aufnahme gelöscht • „Rückgängig“ stellt sie wieder her';
  case 'undo': restoreTake();return 'Aufnahme wiederhergestellt';
  case 'live': resumeLive();return '● Live-Vorschau aktiv';
  case 'pause': guard();playing=false;live=false;updateLiveUI();return 'Vorschau pausiert';
@@ -224,13 +235,13 @@ function signature(){
 function syncSmooth(){$('editSmooth').value=Math.round(editSmooth*100);$('editSmoothValue').textContent=Math.round(editSmooth*100)+'%';}
 function snapshotClip(id){
  const f=frames.slice(ip,op+1),t=f[0].t;
- return {id,name:$('name').value.trim()||'Take_'+String(++clipSerial).padStart(3,'0'),fps,smooth:editSmooth,loop:$('loop').checked,rig:signature(),frames:f.map(a=>({t:a.t-t,quality:a.quality,q:a.q.map(q=>q.slice())}))};
+ return {id,savedAt:Date.now(),name:$('name').value.trim()||'Take_'+String(++clipSerial).padStart(3,'0'),fps,smooth:editSmooth,loop:$('loop').checked,rig:signature(),frames:f.map(a=>({t:a.t-t,quality:a.quality,q:a.q.map(q=>q.slice())}))};
 }
 function saveClip(announce=true,copy=false){
  if(!frames.length){if(announce)throw Error('Keine Aufnahme vorhanden.');return;}
  const id=!copy&&activeClipId?activeClipId:crypto.randomUUID?.()||String(Date.now())+'_'+(++clipSerial),clip=snapshotClip(id),at=clips.findIndex(c=>c.id===id);
  if(at>=0)clips[at]=clip;else clips.push(clip);
- activeClipId=id;renderLibrary();if(announce)status('Clip gespeichert: '+clip.name);
+ activeClipId=id;persistClips([clip]);renderLibrary();if(announce)status('Clip gespeichert: '+clip.name);
 }
 function loadClip(id){
  guard();if(id===activeClipId)return;if(frames.length)saveClip(false);
@@ -244,7 +255,7 @@ function renderLibrary(){
   const row=document.createElement('div');row.className='clip-row'+(c.id===activeClipId?' selected':'');
   const label=document.createElement('button');label.type='button';label.className='clip-open';label.textContent=c.name+' · '+c.frames.at(-1).t.toFixed(2)+' s · '+c.frames.length+' F';label.disabled=c.rig!==sig;label.title=c.rig===sig?'Clip bearbeiten':'Anderes Rig';
   label.onclick=()=>{try{loadClip(c.id)}catch(e){status(e.message)}};
-  const del=document.createElement('button');del.type='button';del.textContent='×';del.title='Clip aus Bibliothek entfernen';del.onclick=()=>{try{guard();if(!confirm('Clip „'+c.name+'“ aus Bibliothek entfernen?'))return;clips=clips.filter(x=>x.id!==c.id);if(activeClipId===c.id){activeClipId=null;frames=[];undo=[];idx=ip=op=0;playing=false;live=false;invalidatePreview();refresh();}renderLibrary();}catch(e){status(e.message)}};
+  const del=document.createElement('button');del.type='button';del.textContent='×';del.title='Clip aus Bibliothek entfernen';del.onclick=()=>{try{guard();if(!confirm('Clip „'+c.name+'“ aus Bibliothek entfernen?'))return;clips=clips.filter(x=>x.id!==c.id);persistClips([],[c.id]);if(activeClipId===c.id){activeClipId=null;frames=[];undo=[];idx=ip=op=0;playing=false;live=false;invalidatePreview();refresh();}renderLibrary();}catch(e){status(e.message)}};
   row.append(label,del);el.append(row);
  }
 }
@@ -253,6 +264,8 @@ click('clipSave',()=>{guard();saveClip();});
 click('clipCopy',()=>{guard();saveClip(true,true);});
 click('clipExport',async()=>{guard();if(frames.length)saveClip(false);const sig=signature(),compatible=clips.filter(c=>c.rig===sig);if(!compatible.length)throw Error('Keine Clips für das aktuelle Rig.');await exportAnimations(compatible,'Kreiskicker_Animation_Library');if(compatible.length!==clips.length)status(compatible.length+' Clips exportiert; '+(clips.length-compatible.length)+' Clips mit anderem Rig ausgelassen.');});
 click('projectSave',()=>{guard();if(frames.length)saveClip(false);if(!clips.length)throw Error('Keine Clips vorhanden.');download(JSON.stringify({format:'kreiskicker-mocap-library-v1',clips}),'.json','application/json','Kreiskicker_Clip_Bibliothek');status('Projekt mit '+clips.length+' Clips gespeichert.');});
-change('projectLoad',async e=>{guard();const file=e.target.files[0];if(!file)return;try{const d=JSON.parse(await file.text());if(d.format!=='kreiskicker-mocap-library-v1'||!Array.isArray(d.clips)||d.clips.length>300)throw Error('Ungültige Clip-Bibliothek.');const incoming=d.clips.map(c=>{let bones;try{bones=JSON.parse(c.rig);}catch{throw Error('Ungültige Rig-Signatur.');}if(!Array.isArray(bones)||bones.length<1||bones.length>500||!Number.isFinite(c.fps)||c.fps<1||c.fps>120||!validFrames(c.frames,bones.length)||!Number.isFinite(c.smooth)||c.smooth<0||c.smooth>1)throw Error('Ungültiger Clip.');return {...c,id:crypto.randomUUID?.()||String(Date.now())+'_'+(++clipSerial),name:String(c.name||'Take').slice(0,120)};});if(frames.length)saveClip(false);clips.push(...incoming);renderLibrary();status(incoming.length+' Clips importiert.');}finally{e.target.value='';}});
+change('projectLoad',async e=>{guard();const file=e.target.files[0];if(!file)return;try{const d=JSON.parse(await file.text());if(d.format!=='kreiskicker-mocap-library-v1'||!Array.isArray(d.clips)||d.clips.length>300)throw Error('Ungültige Clip-Bibliothek.');const incoming=d.clips.map(c=>{let bones;try{bones=JSON.parse(c.rig);}catch{throw Error('Ungültige Rig-Signatur.');}if(!Array.isArray(bones)||bones.length<1||bones.length>500||!Number.isFinite(c.fps)||c.fps<1||c.fps>120||!validFrames(c.frames,bones.length)||!Number.isFinite(c.smooth)||c.smooth<0||c.smooth>1)throw Error('Ungültiger Clip.');return {...c,id:crypto.randomUUID?.()||String(Date.now())+'_'+(++clipSerial),name:String(c.name||'Take').slice(0,120)};});if(frames.length)saveClip(false);clips.push(...incoming);persistClips(incoming);renderLibrary();status(incoming.length+' Clips importiert.');}finally{e.target.value='';}});
 $('name').addEventListener('change',()=>{if(activeClipId&&frames.length&&!record&&!busy&&!scanning)saveClip(false);});
-renderLibrary();
+for(const id of ['editSmooth','loop'])$(id).addEventListener('change',()=>{if(activeClipId&&frames.length&&!record&&!busy&&!scanning)saveClip(false);});
+for(const id of ['edit','editRange','trim','delete','smoothTake','loopFix','in','out'])$(id).addEventListener('click',()=>{if(activeClipId&&frames.length&&!record&&!busy&&!scanning)saveClip(false);});
+renderLibrary();storageStatus(libraryDb?'✓ '+clips.length+' lokal gespeicherte Clips geladen':'Nur Sitzung • '+storageError+' • Projekt-JSON sichern');

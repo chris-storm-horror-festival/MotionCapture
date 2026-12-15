@@ -25,7 +25,7 @@ jobs:
         run: |
           set -eu
           mkdir -p _site/godot
-          cp index.html app.js rig.js voice.js keyboard.js clips.js .nojekyll _site/
+          cp index.html app.js rig.js voice.js keyboard.js clips.js storage.js .nojekyll _site/
           cp godot/mocap_take_importer.gd _site/godot/
           test -s _site/index.html
           node --input-type=module --check < _site/app.js
@@ -33,6 +33,7 @@ jobs:
           node --input-type=module --check < _site/voice.js
           node --input-type=module --check < _site/keyboard.js
           node --input-type=module --check < _site/clips.js
+          node --input-type=module --check < _site/storage.js
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
