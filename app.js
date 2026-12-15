@@ -1,3 +1,4 @@
+import {attachRecordShortcut} from './keyboard.js?v=2.1';
 import {attachVoice} from './voice.js?v=1.9';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
@@ -45,6 +46,7 @@ function scheduleVideoFrames(){
 }
 function updateLiveUI(){
  const active=!!source&&live&&!playing&&!scanning;
+ $('recordKey').textContent=record?'R · STOPPEN':'R · AUFNEHMEN';$('recordKey').classList.toggle('recording',record);
  const label=record?'● AUFNAHME':active?(busy?'● KAMERA • KI lädt':'● LIVE • keine Aufnahme'):source==='camera'&&!pose?'● KAMERA AKTIV • KI nicht bereit':source?'Ⅱ VORSCHAU PAUSIERT':'○ KAMERA AUS';if(label===lastLiveLabel)return;lastLiveLabel=label;$('liveState').textContent=label;
  $('liveState').style.color=record?'#ff8b91':active?'#73e6a8':'#92a8b9';
 }
@@ -158,7 +160,7 @@ click('profile',()=>{const p=$('profileMode').value;const settings={sport:[.50,.
 function append(q,t){if(!q){drops++;return;}if(frames.length&&t<=frames.at(-1).t)return;frames.push({t,q:q.map(x=>x.slice()),quality});idx=op=frames.length-1;}
 function startTake(handsFree=false){guard();if(!source||!pose)throw Error('Kamera oder Video zuerst starten.');if(!newTake(handsFree))return;playing=false;live=true;record=true;recordStart=performance.now();updateLiveUI();if(source==='file')video.play().catch(e=>status(e.message));status('Aufnahme läuft …');}
 click('record',()=>startTake());
-function endTake(){if(!record)return;record=false;live=false;if(source==='file')video.pause();if(frames.length){const t=frames[0].t;frames.forEach(f=>f.t-=t);idx=0;show()}status('Take gestoppt • '+frames.length+' Frames');}
+function endTake(){if(!record)return;record=false;live=false;updateLiveUI();if(source==='file')video.pause();if(frames.length){const t=frames[0].t;frames.forEach(f=>f.t-=t);idx=0;show()}status('Take gestoppt • '+frames.length+' Frames');}
 click('end',endTake);
 function resumeLive(){guard();if(!source)throw Error('Kamera zuerst aktivieren.');playing=false;live=true;lastTime=-1;lastPoseTime=null;rig.resetTracking(true);if(source==='file')video.play().catch(e=>status(e.message));updateLiveUI();}
 click('live',resumeLive);
@@ -199,3 +201,5 @@ function voiceCommand(cmd){
  }
 }
 attachVoice({button:$('voiceToggle'),state:$('voiceState'),last:$('voiceLast'),meter:$('micMeter'),dbLabel:$('micDb'),device:$('micDevice'),permission:$('micPermission'),speechState:$('speechState'),execute:voiceCommand});
+
+attachRecordShortcut({toggle:()=>{if(record)endTake();else startTake(true);},onError:status});

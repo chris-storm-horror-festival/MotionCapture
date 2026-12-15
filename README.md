@@ -69,3 +69,6 @@ Der Button fordert getUserMedia({audio:true,video:false}) direkt an. Freigabesta
 
 ## Alpha 2.0 — Kopf- und Hals-Tracking
 3D-Pose-Landmarks (Nase/Ohren, ersatzweise Augen/Mund), relative Neutralpose zum Brustkorb, begrenzte Dreh-, Nick- und Neigungswinkel, 30 % Halsanteil und vollständiges Head-Retargeting. Bei verdecktem Gesicht wird die letzte lokale Kopfpose gehalten. Anzeige von Kopfkonfidenz und relativen Winkeln. Kein separates Face-Mesh-Modell und keine Mimik/Augenbewegungen; volle Körpererkennung weiterhin nötig. Synthetische Tests prüfen alle drei Achsen und verdeckte Gesichtspunkte. Physische Webcam-Prüfung offen.
+
+## Alpha 2.1 — Tastatursteuerung
+R startet bzw. stoppt die Aufnahme im aktiven Browserfenster. Kein Dialog beim Tastaturstart; vorhandener Take landet im Rückgängig-Verlauf. Gedrückthalten, Eingabefelder und System-Tastenkombinationen lösen keine Aufnahme aus. Große Anzeige wechselt zwischen R · AUFNEHMEN und R · STOPPEN. Kamera und KI müssen bereit sein. Sprachsteuerung, Original-Rig und Kopf-Tracking bleiben unverändert.
