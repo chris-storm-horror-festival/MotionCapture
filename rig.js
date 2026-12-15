@@ -64,6 +64,33 @@ export function updateFootContact(state,point,quality,ground,scale,dt){
  if(!near||state.speed>(state.locked?.23:.12)){state.locked=false;state.time=0;return false;}
  state.time+=dt;if(state.time>=.12)state.locked=true;return !!state.locked;
 }
+// Combine visible image-plane joint directions with the model's estimated 3D depth.
+export function refineLowerBody(world,landmarks,aspect,weight=.65,threshold=.55){
+ const p=world.map(a=>a.clone());
+ if(!(aspect>0)||!landmarks||weight<=0)return p;
+ const good=i=>{const a=landmarks[i];return a&&Number.isFinite(a.x)&&Number.isFinite(a.y)&&Math.min(a.visibility??0,a.presence??1)>=threshold&&a.x>=-.02&&a.x<=1.02&&a.y>=-.02&&a.y<=1.02;};
+ if(![11,12,23,24].every(good))return p;
+ const img=i=>v(landmarks[i].x*aspect,-landmarks[i].y,0);
+ const torso2=mid(img(11),img(12)).distanceTo(mid(img(23),img(24))),torso3=mid(world[11],world[12]).distanceTo(mid(world[23],world[24]));
+ if(torso2<.06||torso3<.12)return p;
+ const scale=torso3/torso2;
+ for(const i of [0,1]){
+   for(const [a,b] of [[23+i,25+i],[25+i,27+i],[27+i,29+i],[27+i,31+i]]){
+     const d=world[b].clone().sub(world[a]);
+     if(good(a)&&good(b)){
+       const xy=img(b).sub(img(a)).multiplyScalar(scale),len=d.length();
+       // Foreshortened segments rely more on 3D depth; reject extreme image geometry.
+       if(len>.015&&xy.length()<len*2.1){
+         const mix=weight*T.MathUtils.clamp(xy.length()/Math.max(.03,len)*1.6,.15,1);
+         d.x=T.MathUtils.lerp(d.x,xy.x,mix);d.y=T.MathUtils.lerp(d.y,xy.y,mix);
+         if(d.lengthSq()>1e-8)d.setLength(len);
+       }
+     }
+     p[b].copy(p[a]).add(d);
+   }
+ }
+ return p;
+}
 const primary={Hips:'Spine',Spine:'Spine1',Spine1:'Spine2',Spine2:'Neck',Neck:'Head',Head:'HeadTop_End'};
 for(const s of ['Left','Right'])for(const [a,b] of [['Shoulder','Arm'],['Arm','ForeArm'],['ForeArm','Hand'],['Hand','HandEnd'],['UpLeg','Leg'],['Leg','Foot'],['Foot','ToeBase'],['ToeBase','Toe_End']])primary[s+a]=s+b;
 const core=[11,12,23,24];
@@ -84,7 +111,7 @@ export class Rig{
    this.root=root;this.bones=getBones(root);this.map=map;this.rest=new Map();this.yaw=Q();
    root.updateMatrixWorld(true);
    for(const b of this.bones)this.rest.set(b,{q:b.quaternion.clone(),p:b.position.clone(),wq:b.getWorldQuaternion(Q()),wp:b.getWorldPosition(v())});
-   this.floorImage=null;this.floorScale=0;this.contact={Left:{},Right:{}};this.footLockStrength=0;this.segmentLengths=Array(segments.length).fill(null);this.jointHeld=new Map();this.bodyOrientation=null;this.bodyUp=null;this.footNeutral={};this.lowerMetrics={Left:{quality:0},Right:{quality:0},yaw:0,turn:0,quality:0};this.previousYaw=null;this.turn=0;
+   this.imageAspect=0;this.lowerImageWeight=.65;this.kneeNormals={};this.floorImage=null;this.floorScale=0;this.contact={Left:{},Right:{}};this.footLockStrength=0;this.segmentLengths=Array(segments.length).fill(null);this.jointHeld=new Map();this.bodyOrientation=null;this.bodyUp=null;this.footNeutral={};this.lowerMetrics={Left:{quality:0},Right:{quality:0},yaw:0,turn:0,quality:0};this.previousYaw=null;this.turn=0;
    this.headNeutral=Q();this.headNeutralValid=false;this.headMetrics={quality:0,method:'—',yaw:0,pitch:0,roll:0};
    this.byBone=new Map(Object.entries(map).filter(([,b])=>b).map(([r,b])=>[b,r]));
    this.axes=new Map();for(const [role,b] of Object.entries(map)){if(!b)continue;const r=this.rest.get(b);let child=map[primary[role]];
@@ -97,7 +124,7 @@ export class Rig{
    this.resetTracking();this.reset();
  }
  reset(){for(const b of this.bones){const r=this.rest.get(b);b.quaternion.copy(r.q);b.position.copy(r.p);}this.root.updateMatrixWorld(true);}
- resetTracking(keepPose=false){this.filtered=null;this.velocity=null;this.valid=null;this.last=keepPose?this.snapshot():null;this.reacquire=keepPose ? .25 : 0;this.previousYaw=null;this.jointHeld.clear();this.bodyOrientation=null;this.bodyUp=null;this.contact={Left:{},Right:{}};}
+ resetTracking(keepPose=false){this.filtered=null;this.velocity=null;this.valid=null;this.last=keepPose?this.snapshot():null;this.reacquire=keepPose ? .25 : 0;this.previousYaw=null;this.jointHeld.clear();this.bodyOrientation=null;this.bodyUp=null;this.contact={Left:{},Right:{}};this.kneeNormals={};}
  calibrate(world){
    const m=this.map;if(!m.LeftUpLeg||!m.RightUpLeg)throw Error('Hüftknochen fehlen.');
    const p=world.map(a=>v(a.x,-a.y,-a.z));const measured=p[23].clone().sub(p[24]),shoulders=p[11].clone().sub(p[12]);
@@ -157,15 +184,16 @@ export class Rig{
      foot.updateWorldMatrix(false,true);
    }
  }
-  targets(world,landmarks,smoothing,dt,threshold){const points=world.map(a=>v(a.x,-a.y,-a.z).applyQuaternion(this.yaw));const checked=constrainConfidence(points,landmarks.map(a=>T.MathUtils.clamp(Math.min(a.visibility??1,a.presence??1),0,1)),this.segmentLengths,threshold);const conf=checked.confidence;this.rejectedLandmarks=checked.rejected;
+  targets(world,landmarks,smoothing,dt,threshold){const raw=world.map(a=>v(a.x,-a.y,-a.z));const points=refineLowerBody(raw,landmarks,this.imageAspect,this.lowerImageWeight,Math.max(.45,threshold-.05)).map(p=>p.applyQuaternion(this.yaw));const checked=constrainConfidence(points,landmarks.map(a=>T.MathUtils.clamp(Math.min(a.visibility??1,a.presence??1),0,1)),this.segmentLengths,threshold);const conf=checked.confidence;this.rejectedLandmarks=checked.rejected;
  if(!this.filtered){this.filtered=points.map(p=>p.clone());this.velocity=points.map(()=>v());this.valid=conf.map(c=>c>=threshold);}
  for(let i=0;i<points.length;i++){
-   const limit=this.valid[i]?Math.max(.25,threshold-.12):threshold;
+   const lower=i>=23,baseThreshold=lower?Math.max(.42,threshold-.08):threshold;
+   const limit=this.valid[i]?Math.max(.25,baseThreshold-.12):baseThreshold;
    if(conf[i]<limit){this.valid[i]=false;conf[i]=0;this.velocity[i].multiplyScalar(.5);continue;}
    const p=this.filtered[i], delta=points[i].clone().sub(p), speed=delta.length()/dt;
    // Adaptive low-pass: faster motion raises bandwidth; low confidence reduces it.
    this.velocity[i].lerp(delta.clone().multiplyScalar(1/dt),1-Math.exp(-dt*12));
-   const base=1.2+Math.pow(1-smoothing,2)*16, cutoff=base+Math.min(24,this.velocity[i].length()*2.2);
+   const base=1.2+Math.pow(1-smoothing,2)*16+(lower?2.5:0), cutoff=base+Math.min(24,this.velocity[i].length()*2.2);
    const alpha=(1-Math.exp(-2*Math.PI*cutoff*dt))*(.45+.55*conf[i]);
    // Reject isolated, implausibly large jumps, but allow recovery after occlusion.
    if(this.valid[i]&&speed>18&&conf[i]<.85){this.valid[i]=false;conf[i]=0;continue;}
@@ -228,10 +256,11 @@ export class Rig{
        if(!restPlane&&restHipRight)restPlane=restHipRight.clone().normalize();
        // Choose plane sign using hip orientation so knee roll cannot flip 180 degrees.
        if(restPlane&&deltaHip&&plane.dot(restPlane.clone().applyQuaternion(deltaHip))<0)plane.negate();
+       if(this.kneeNormals[side]){if(plane.dot(this.kneeNormals[side])<0)plane.negate();plane=this.kneeNormals[side].clone().lerp(plane,Math.min(1,dt*14)).normalize();}this.kneeNormals[side]=plane.clone();
      }
      const bend=k.clone().sub(h).angleTo(a.clone().sub(k));
      lower[side]={footWorld,fq,lq,plane,restPlane};
-     this.lowerMetrics[side]={quality:footWorld?fq:0,knee:lq>=limit?T.MathUtils.radToDeg(bend):null};
+     this.lowerMetrics[side]={quality:footWorld?fq:0,legQuality:lq,knee:lq>=limit?T.MathUtils.radToDeg(bend):null};
    }
    const head=headOrientation(p,conf,Math.max(.35,threshold-.08));
    let deltaHead=null,headQuality=0;
@@ -267,7 +296,7 @@ export class Rig{
        }
        // Keep the last local head/neck orientation if the face is obscured.
      }
-     if(role!=='Head'&&role!=='Neck'&&!desired&&axis&&t[next]&&t[role]){
+     if(role!=='Head'&&role!=='Neck'&&!(leg&&/Foot$/.test(role)&&leg.fq<limit)&&!desired&&axis&&t[next]&&t[role]){
        const d=t[next].clone().sub(t[role]);if(d.lengthSq()>1e-7){
          d.normalize();
          // Start from the preceding local pose, rather than a rest-axis flip every frame.
@@ -299,7 +328,7 @@ export class Rig{
          desired=pq.clone().invert().multiply(aligned);
        }
      }
-     if(desired&&quality>=Math.max(.25,threshold-.08)){
+     if(desired&&quality>=Math.max(.25,threshold-(leg&&/UpLeg$|Leg$/.test(role)?.14:.08))){
        const angle=old.angleTo(desired.normalize()),speed=angle/dt,cutoff=2.2+(1-smoothing)*12+Math.min(18,speed*1.1);
        const gain=(1-Math.exp(-dt*cutoff*2*Math.PI))*(.5+.5*quality);
        const held=this.jointHeld.get(b)||0, recovering=held>0?Math.max(0,held-dt):0;this.jointHeld.set(b,recovering);
