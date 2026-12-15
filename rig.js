@@ -7,7 +7,7 @@ export function referenceRig(){const root=new T.Group();root.name='Kreiskicker_R
 const norm=s=>s.toLowerCase().replace(/^.*[:|]/,'').replace(/^mixamorig\d*/,'').replace(/[^a-z0-9]/g,'');
 export function getBones(root){const a=[];root.traverse(o=>{if(o.isBone)a.push(o)});return a;}
 export function autoMap(root){const b=getBones(root);return Object.fromEntries(roles.map(r=>[r,b.find(x=>norm(x.name)===norm(r))||null]));}
-function basis(right,up){const x=right.clone().normalize(),y=up.clone().addScaledVector(x,-up.dot(x)).normalize(),z=x.clone().cross(y).normalize();if(z.lengthSq()<.5)return null;return Q().setFromRotationMatrix(new T.Matrix4().makeBasis(x,y,z));}
+function basis(right,up){const x=right.clone().normalize(),y=up.clone().addScaledVector(x,-up.dot(x)).normalize(),z=x.clone().cross(y).normalize();if(x.lengthSq()<.5||y.lengthSq()<.5||z.lengthSq()<.5)return null;return Q().setFromRotationMatrix(new T.Matrix4().makeBasis(x,y,z));}
 const primary={Hips:'Spine',Spine:'Spine1',Spine1:'Spine2',Spine2:'Neck',Neck:'Head',Head:'HeadTop_End'};
 for(const s of ['Left','Right'])for(const [a,b] of [['Shoulder','Arm'],['Arm','ForeArm'],['ForeArm','Hand'],['Hand','HandEnd'],['UpLeg','Leg'],['Leg','Foot'],['Foot','ToeBase'],['ToeBase','Toe_End']])primary[s+a]=s+b;
 const core=[11,12,23,24];
@@ -57,7 +57,7 @@ export class Rig{
  pose(world,landmarks,threshold=.55,smoothing=.55,dt=1/30){
    dt=T.MathUtils.clamp(dt,1/120,.20);const {out:t,c,p,conf}=this.targets(world,landmarks,smoothing,dt,threshold);
    const previous=this.last||this.bones.map(b=>this.rest.get(b).q.toArray());
-   this.reset();const metrics={solved:0,held:0,mapped:0};const hipRight=t.LeftUpLeg.clone().sub(t.RightUpLeg),chestRight=t.LeftArm.clone().sub(t.RightArm),bodyUp=t.Spine2.clone().sub(t.Hips);
+   this.apply(previous);const metrics={solved:0,held:0,mapped:0};const hipRight=t.LeftUpLeg.clone().sub(t.RightUpLeg),chestRight=t.LeftArm.clone().sub(t.RightArm),bodyUp=t.Spine2.clone().sub(t.Hips);
    const hipsFrame=basis(hipRight,bodyUp),chestFrame=basis(chestRight,bodyUp);
    const leftHip=this.map.LeftUpLeg,rightHip=this.map.RightUpLeg,leftArm=this.map.LeftArm,rightArm=this.map.RightArm;
    const restRight=(a,b)=>a&&b?this.rest.get(a).wp.clone().sub(this.rest.get(b).wp):null;
@@ -66,6 +66,9 @@ export class Rig{
    const restHips=restHipRight&&restUp?basis(restHipRight,restUp):null,restChest=restChestRight&&restUp?basis(restChestRight,restUp):null;
    const deltaHip=hipsFrame&&restHips?hipsFrame.clone().multiply(restHips.clone().invert()):null;
    const deltaChest=chestFrame&&restChest?chestFrame.clone().multiply(restChest.clone().invert()):null;
+   const earRight=p[7].clone().sub(p[8]),earMid=mid(p[7],p[8]),face=p[0].clone().sub(earMid),headUp=face.clone().cross(earRight);
+   if(headUp.dot(bodyUp)<0)headUp.negate();
+   const headFrame=basis(earRight,headUp),deltaHead=headFrame&&restChest?headFrame.clone().multiply(restChest.clone().invert()):null;
    for(let i=0;i<this.bones.length;i++){
      const b=this.bones[i],role=this.byBone.get(b),r=this.rest.get(b),next=primary[role],axis=this.axes.get(role);
      if(!role||!next)continue;metrics.mapped++;
@@ -76,6 +79,7 @@ export class Rig{
        desired=pq.clone().invert().multiply(deltaHip.clone().slerp(deltaChest,amount)).multiply(r.wq);
        quality=Math.min(...core.map(i=>conf[i]));
      }
+     if(role==='Head'&&deltaHead&&Math.min(conf[0],conf[7],conf[8])>=threshold){desired=pq.clone().invert().multiply(deltaHead).multiply(r.wq);quality=Math.min(conf[0],conf[7],conf[8]);}
      if(!desired&&axis&&t[next]&&t[role]){
        const d=t[next].clone().sub(t[role]);if(d.lengthSq()>1e-7){
          d.normalize();
@@ -111,8 +115,9 @@ export class Rig{
        const maxStep=(this.reacquire>0?5:18)*dt;
        b.quaternion.copy(old.slerp(desired,Math.min(1,gain,maxStep/Math.max(angle,1e-6)))).normalize();metrics.solved++;
      }else{b.quaternion.copy(old);metrics.held++;}
-     b.updateMatrixWorld(true);
+     b.updateWorldMatrix(false,false);
    }
+   this.root.updateMatrixWorld(true);
    this.reacquire=Math.max(0,this.reacquire-dt);this.metrics=metrics;this.last=this.snapshot();return this.last;
  }
  snapshot(){return this.bones.map(b=>b.quaternion.toArray());}
