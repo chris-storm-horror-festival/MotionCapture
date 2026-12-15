@@ -132,6 +132,35 @@ export function palmFrame(wrist,index,pinky,thumb){
  if(thumb){const hint=thumb.clone().sub(pinky);if(hint.dot(across)>0)across.lerp(hint,.20);}
  return basis(across,forward);
 }
+// Match detailed hand detections to visible body wrists, without relying on mirrored handedness labels.
+export function matchHands(people, result, aspect=1){
+ const matches=people.map(()=>({})),pairs=[];
+ for(let i=0;i<people.length;i++)for(const [side,j] of [['Left',15],['Right',16]]){
+   const wrist=people[i]?.l?.[j];if(!wrist||Math.min(wrist.visibility??0,wrist.presence??1)<.35)continue;
+   for(let h=0;h<(result?.landmarks?.length||0);h++){
+     const a=result.landmarks[h]?.[0],w=result.worldLandmarks?.[h];if(!a||w?.length!==21||!w.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.z)))continue;
+     const dist=Math.hypot((a.x-wrist.x)*aspect,a.y-wrist.y);
+     if(dist<Math.max(.055,Math.min(.15,(people[i].size||.15)*.6)))pairs.push({i,side,h,dist,w});
+   }
+ }
+ const used=new Set();for(const p of pairs.sort((a,b)=>a.dist-b.dist)){if(used.has(p.h)||matches[p.i][p.side])continue;used.add(p.h);matches[p.i][p.side]=p.w;}
+ return matches;
+}
+export function detailedPalm(points,yaw=Q()){
+ if(points?.length!==21)return null;
+ const p=points.map(a=>v(a.x,-a.y,-a.z).applyQuaternion(yaw));
+ const along=p[9].clone().sub(p[0]),across=p[5].clone().sub(p[17]);
+ if(along.length()<.015||across.length()<.012)return null;
+ return basis(across,along);
+}
+// Retarget ankle direction and measured knee bend independently of avatar segment proportions.
+export function measuredLegTarget(h,k,a,avatarHip,upper,lower){
+ const u=k.clone().sub(h),l=a.clone().sub(k),direction=a.clone().sub(h);
+ if(Math.min(u.length(),l.length(),direction.length(),upper,lower)<.015)return null;
+ const cosine=T.MathUtils.clamp(u.normalize().dot(l.normalize()),-1,1);
+ const reach=Math.sqrt(Math.max(.00001,upper*upper+lower*lower+2*upper*lower*cosine));
+ return avatarHip.clone().add(direction.normalize().multiplyScalar(reach));
+}
 const primary={Hips:'Spine',Spine:'Spine1',Spine1:'Spine2',Spine2:'Neck',Neck:'Head',Head:'HeadTop_End'};
 for(const s of ['Left','Right'])for(const [a,b] of [['Shoulder','Arm'],['Arm','ForeArm'],['ForeArm','Hand'],['Hand','HandEnd'],['UpLeg','Leg'],['Leg','Foot'],['Foot','ToeBase'],['ToeBase','Toe_End']])primary[s+a]=s+b;
 const core=[11,12,23,24];
@@ -152,7 +181,7 @@ export class Rig{
    this.root=root;this.bones=getBones(root);this.map=map;this.rest=new Map();this.yaw=Q();
    root.updateMatrixWorld(true);
    for(const b of this.bones)this.rest.set(b,{q:b.quaternion.clone(),p:b.position.clone(),wq:b.getWorldQuaternion(Q()),wp:b.getWorldPosition(v())});
-   this.imageAspect=0;this.lowerImageWeight=.65;this.stanceStrength=.9;this.uprightStrength=.9;this.minStance=1.85;this.wristStrength=.85;this.palmRest={};this.wristMetrics={Left:0,Right:0};this.pitchBias=0;this.stanceMetrics={width:null,pitch:0};this.kneeNormals={};this.floorImage=null;this.floorScale=0;this.contact={Left:{},Right:{}};this.footLockStrength=0;this.segmentLengths=Array(segments.length).fill(null);this.jointHeld=new Map();this.bodyOrientation=null;this.bodyUp=null;this.footNeutral={};this.lowerMetrics={Left:{quality:0},Right:{quality:0},yaw:0,turn:0,quality:0};this.previousYaw=null;this.turn=0;
+   this.imageAspect=0;this.lowerImageWeight=.65;this.stanceStrength=.9;this.uprightStrength=.9;this.minStance=1.85;this.wristStrength=1;this.detailedHands={};this.palmRest={};this.detailedPalmRest={};this.wristMetrics={Left:0,Right:0};this.pitchBias=0;this.stanceMetrics={width:null,pitch:0};this.kneeNormals={};this.floorImage=null;this.floorScale=0;this.contact={Left:{},Right:{}};this.footLockStrength=0;this.segmentLengths=Array(segments.length).fill(null);this.jointHeld=new Map();this.bodyOrientation=null;this.bodyUp=null;this.footNeutral={};this.lowerMetrics={Left:{quality:0},Right:{quality:0},yaw:0,turn:0,quality:0};this.previousYaw=null;this.turn=0;
    this.headNeutral=Q();this.headNeutralValid=false;this.headMetrics={quality:0,method:'—',yaw:0,pitch:0,roll:0};
    this.byBone=new Map(Object.entries(map).filter(([,b])=>b).map(([r,b])=>[b,r]));
    this.axes=new Map();for(const [role,b] of Object.entries(map)){if(!b)continue;const r=this.rest.get(b);let child=map[primary[role]];
@@ -162,7 +191,7 @@ export class Rig{
      if(!axis||axis.lengthSq()<1e-10){const prev=b.parent&&this.rest.get(b.parent);if(prev&&(/Hand$|Head$|ToeBase$/.test(role)))axis=r.wp.clone().sub(prev.wp);}
      if(axis&&axis.lengthSq()>1e-10)this.axes.set(role,axis.normalize().applyQuaternion(r.wq.clone().invert()));
    }
-   for(const side of ['Left','Right']){const hand=map[side+'Hand'];if(!hand)continue;const find=n=>this.bones.find(b=>norm(b.name)===norm(side+'Hand'+n)),index=find('Index4'),middle=find('Middle4'),thumb=find('Thumb4');if(index&&middle&&thumb){const w=this.rest.get(hand).wp,fi=this.rest.get(index).wp,fm=this.rest.get(middle).wp,ft=this.rest.get(thumb).wp;const forward=mid(fi,fm).sub(w),across=ft.clone().sub(mid(fi,fm));if(forward.length()>.02&&across.length()>.008){const q=basis(across,forward);if(q)this.palmRest[side]=q;}}}
+   for(const side of ['Left','Right']){const hand=map[side+'Hand'];if(!hand)continue;const find=n=>this.bones.find(b=>norm(b.name)===norm(side+'Hand'+n)),index=find('Index4'),middle=find('Middle4'),thumb=find('Thumb4');if(index&&middle&&thumb){const w=this.rest.get(hand).wp,fi=this.rest.get(index).wp,fm=this.rest.get(middle).wp,ft=this.rest.get(thumb).wp;const forward=mid(fi,fm).sub(w),across=ft.clone().sub(mid(fi,fm));if(forward.length()>.02&&across.length()>.008){const q=basis(across,forward);if(q){this.palmRest[side]=q;this.detailedPalmRest[side]=q.clone();}}}}
    this.resetTracking();this.reset();
  }
  reset(){for(const b of this.bones){const r=this.rest.get(b);b.quaternion.copy(r.q);b.position.copy(r.p);}this.root.updateMatrixWorld(true);}
@@ -214,12 +243,18 @@ export class Rig{
      const hip=this.map[side+'UpLeg'],knee=this.map[side+'Leg'],foot=this.map[side+'Foot'];if(!hip||!knee||!foot)continue;
      const h=hip.getWorldPosition(v()),k=knee.getWorldPosition(v()),a=foot.getWorldPosition(v()),fq=foot.getWorldQuaternion(Q());
      const human=p[23+i].distanceTo(p[25+i])+p[25+i].distanceTo(p[27+i]),avatar=h.distanceTo(k)+k.distanceTo(a);
-     const target=stanceTarget(sourceHip,p[27+i],human,avatarHip,avatar,a,strength);
+     const measured=measuredLegTarget(p[23+i],p[25+i],p[27+i],h,h.distanceTo(k),k.distanceTo(a));
+     if(!measured)continue;
+     const target=a.clone().lerp(measured,strength);
+     // Pelvis-relative width compensation only for planted, near-extended legs.
+     if(stand>0){const wide=stanceTarget(sourceHip,p[27+i],human,avatarHip,avatar,a,strength);target.x=T.MathUtils.lerp(target.x,wide.x,stand*.5);target.z=T.MathUtils.lerp(target.z,wide.z,stand*.5);}
      if(stand>0){const sign=i?-1:1,offset=target.clone().sub(avatarHip).dot(lateral)*sign;const correction=Math.max(0,targetWidth*.5-offset)*stand*strength;target.addScaledVector(lateral,sign*correction);
        const dx=target.x-h.x,dz=target.z-h.z,reach=avatar*.996;const y=h.y-Math.sqrt(Math.max(0,reach*reach-dx*dx-dz*dz));target.y=T.MathUtils.lerp(target.y,y,stand*strength);
      }
      if(target.distanceTo(a)<avatar*.008)continue;
-     const sol=solveLegIK(h,k,a,target,stand>.60?forward:null);if(!sol)continue;
+     const observedPole=p[25+i].clone().sub(p[23+i]);const direction=p[27+i].clone().sub(p[23+i]).normalize();observedPole.addScaledVector(direction,-observedPole.dot(direction));
+     const pole=stand>.85||observedPole.lengthSq()<1e-6?forward:observedPole;
+     const sol=solveLegIK(h,k,a,target,pole);if(!sol)continue;
      aim(hip,k.clone().sub(h),sol.knee.clone().sub(h));
      const k2=knee.getWorldPosition(v());aim(knee,foot.getWorldPosition(v()).sub(k2),sol.ankle.clone().sub(k2));
      foot.quaternion.copy((foot.parent?.getWorldQuaternion(Q())||Q()).invert().multiply(fq)).normalize();foot.updateWorldMatrix(false,true);
@@ -364,8 +399,8 @@ export class Rig{
      const side=role.startsWith('Left')?'Left':role.startsWith('Right')?'Right':null,leg=side?lower[side]:null;
      if(side&&/Hand$/.test(role)&&this.palmRest[side]){
        const j=side==='Left'?0:1,confidence=Math.min(conf[15+j],conf[17+j],conf[19+j]);this.wristMetrics[side]=confidence;
-       const frame=confidence>=Math.max(.42,threshold-.07)?palmFrame(p[15+j],p[19+j],p[17+j],conf[21+j]>=threshold?p[21+j]:null):null;
-       if(frame){const target=frame.multiply(this.palmRest[side].clone().invert()).multiply(r.wq);desired=pq.clone().invert().multiply(target);quality=confidence;const inherited=pq.clone().multiply(old);const dir=mid(p[19+j],p[17+j]).sub(p[15+j]).normalize();if(axis&&dir.lengthSq()>.5){const aligned=Q().setFromUnitVectors(axis.clone().applyQuaternion(inherited).normalize(),dir).multiply(inherited);desired=pq.clone().invert().multiply(aligned.slerp(target,this.wristStrength));}}
+       const detail=detailedPalm(this.detailedHands[side],this.yaw);const frame=detail||(confidence>=Math.max(.42,threshold-.07)?palmFrame(p[15+j],p[19+j],p[17+j],conf[21+j]>=threshold?p[21+j]:null):null);if(detail)this.wristMetrics[side]=1;
+       if(frame){const target=frame.multiply(this.palmRest[side].clone().invert()).multiply(r.wq);desired=pq.clone().invert().multiply(target);quality=detail?Math.max(.82,confidence):confidence;const inherited=pq.clone().multiply(old);const dir=mid(p[19+j],p[17+j]).sub(p[15+j]).normalize();if(!detail&&axis&&dir.lengthSq()>.5){const aligned=Q().setFromUnitVectors(axis.clone().applyQuaternion(inherited).normalize(),dir).multiply(inherited);desired=pq.clone().invert().multiply(aligned.slerp(target,this.wristStrength));}}
      }
      if(leg&&/Foot$/.test(role)&&leg.footWorld){desired=pq.clone().invert().multiply(leg.footWorld);quality=leg.fq;}
      // The pose model measures one toe landmark, not individual toe joints.
