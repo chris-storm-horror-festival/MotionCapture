@@ -57,3 +57,6 @@ Originalquelle: Kreiskicker Gold 0.6 VAR Mobile Test 0.2, assets/field/field_mix
 - FaceTime HD, USB-Webcams und Continuity Camera können ausgewählt werden, sofern macOS und Browser diese als Videoeingabegeräte bereitstellen. Gewählte Geräte werden per deviceId angefordert. Nur Video, kein Mikrofon.
 - Mac: in Safari/Chrome den Kamerazugriff für die HTTPS-Webseite erlauben; gegebenenfalls Systemeinstellungen → Datenschutz & Sicherheit → Kamera prüfen. Kameranamen erscheinen häufig erst nach Freigabe. Status zeigt aktive Kamera und verfügbare Auflösung/FPS.
 - Safari-Fallback auf die Videozeit, wenn requestVideoFrameCallback ausbleibt. Original-Kreiskicker-Rig unverändert. Kein physischer Mac-Webcam-Test durchgeführt.
+
+## Alpha 1.7 — Kamera aktivieren
+Der grüne Button im Kopfbereich ruft getUserMedia unmittelbar beim Klick auf, auch wenn das 3D-Studio noch nicht geladen ist. Standardkamera ohne erzwungene Auflösung oder Ausrichtung; Mikrofon bleibt aus. Ein bereits geöffneter Stream wird an die Tracking-Engine übergeben. Falls die KI nicht lädt, bleibt das Kamerabild sichtbar. Kamera- und Berechtigungsfehler werden angezeigt. Physischer Mac-Test noch offen.

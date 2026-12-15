@@ -44,7 +44,7 @@ function scheduleVideoFrames(){
 }
 function updateLiveUI(){
  const active=!!source&&live&&!playing&&!scanning;
- const label=record?'● AUFNAHME':active?(busy?'● KAMERA • KI lädt':'● LIVE • keine Aufnahme'):source?'Ⅱ VORSCHAU PAUSIERT':'○ KAMERA AUS';if(label===lastLiveLabel)return;lastLiveLabel=label;$('liveState').textContent=label;
+ const label=record?'● AUFNAHME':active?(busy?'● KAMERA • KI lädt':'● LIVE • keine Aufnahme'):source==='camera'&&!pose?'● KAMERA AKTIV • KI nicht bereit':source?'Ⅱ VORSCHAU PAUSIERT':'○ KAMERA AUS';if(label===lastLiveLabel)return;lastLiveLabel=label;$('liveState').textContent=label;
  $('liveState').style.color=record?'#ff8b91':active?'#73e6a8':'#92a8b9';
 }
 const mediaDevices=navigator.mediaDevices;
@@ -75,7 +75,7 @@ async function refreshCameras(){
 }
 async function requestCamera(){
  const deviceId=$('cameraDevice').value,facing=$('facing').value,res=$('captureRes').value,height=res==='high'?1080:res==='low'?480:720;
- try{return await mediaDevices.getUserMedia(cameraConstraints(deviceId,facing,height))}
+ try{return await mediaDevices.getUserMedia(!deviceId&&!facing?{video:true,audio:false}:cameraConstraints(deviceId,facing,height))}
  catch(e){
  if(!['OverconstrainedError','NotFoundError','TypeError'].includes(e.name))throw e;
  // Retain explicit device selection even when ideal resolution constraints fail.
@@ -83,24 +83,24 @@ async function requestCamera(){
  return mediaDevices.getUserMedia({video:true,audio:false});
  }
 }
-async function startCamera(){
+async function startCamera(preopened=null){
  guard();busy=true;
  try{
  stopSource();if(!mediaDevices?.getUserMedia)throw Error('Kamera benötigt HTTPS oder localhost. In Safari oder Chrome öffnen.');
- status('Kamera-Berechtigung anfragen …');stream=await requestCamera();
+ status('Kamera-Berechtigung anfragen …');stream=preopened||await requestCamera();
  video.muted=true;video.playsInline=true;video.setAttribute('playsinline','');video.srcObject=stream;video.controls=false;
  await video.play();source='camera';live=true;resetCaptureState();scheduleVideoFrames();updateLiveUI();
  const track=stream.getVideoTracks()[0];if(!track)throw Error('Keine Videospur von der Kamera empfangen.');
  const showCamera=()=>{const settings=track.getSettings?.()||{};cameraInfo((track.label||'Aktive Kamera')+(settings.width&&settings.height?' • '+settings.width+' × '+settings.height:'')+(settings.frameRate?' • '+Math.round(settings.frameRate)+' FPS':''));};
- showCamera();await refreshCameras();showCamera();
+ showCamera();refreshCameras().then(showCamera);
  track.addEventListener('ended',()=>{if(source==='camera'&&stream?.getVideoTracks().includes(track)){stopSource();cameraInfo('Kamera getrennt. Bitte neu starten.');status('Kamera getrennt. Bitte neu starten.');refreshCameras();}},{once:true});
- status('Kamera läuft • KI wird vorbereitet …');await init();status('Live-Tracking aktiv • Aufnahme ist optional.');
+ status('Kamera läuft • KI wird vorbereitet …');try{await init();status('Live-Tracking aktiv • Aufnahme ist optional.');}catch(e){live=false;status('Kamera aktiv, KI-Start fehlgeschlagen: '+(e.message||e)+'. Kamera aktivieren zum erneuten Versuch.');}
  }catch(e){
  stopSource();const hints={NotAllowedError:'Kamerazugriff verweigert. macOS: Systemeinstellungen → Datenschutz & Sicherheit → Kamera; im Browser diese Website erlauben.',NotReadableError:'Kamera nicht verfügbar. FaceTime, Zoom oder andere Kamera-Apps schließen.',NotFoundError:'Ausgewählte Kamera nicht gefunden. Kameraliste aktualisieren oder Automatisch wählen.',OverconstrainedError:'Kamera unterstützt die gewählten Einstellungen nicht.',SecurityError:'Kamera durch Browser- oder Systemeinstellungen gesperrt.',AbortError:'Kamerastart abgebrochen. Erneut versuchen.'};
  const msg=hints[e.name]||e.message||String(e);cameraInfo(msg);throw Error(msg);
  }finally{busy=false;updateLiveUI()}
 }
-click('start',startCamera);
+click('start',()=>startCamera());
 click('refreshCameras',async()=>{await refreshCameras();status('Kameraliste aktualisiert.');});
 change('cameraDevice',async()=>{if(source==='camera')await startCamera();});
 click('switchCam',async()=>{
@@ -175,3 +175,4 @@ click('glb',async()=>{const f=selection(),times=f.map(x=>x.t),tracks=rig.bones.m
 click('bvh',()=>{if(!reference||roles.some(r=>rig.map[r]?.name!=='mixamorig:'+r))throw Error('BVH ist nur für das optionale Mixamo-Referenzrig verfügbar. Original-Kreiskicker bitte als GLB oder JSON exportieren.');const f=selection(),order=[],map=rig.map;function joint(role,depth){const b=map[role],pad='  '.repeat(depth),child=spec.filter(x=>x[1]===role).map(x=>x[0]),p=b.position;order.push(role);let s=pad+(depth?'JOINT ':'ROOT ')+role+'\n'+pad+'{\n'+pad+'  OFFSET '+(depth?p.x*100:0)+' '+(depth?p.y*100:0)+' '+(depth?p.z*100:0)+'\n'+pad+'  CHANNELS '+(depth?'3 Xrotation Yrotation Zrotation':'6 Xposition Yposition Zposition Xrotation Yrotation Zrotation')+'\n';for(const c of child)s+=joint(c,depth+1);if(!child.length)s+=pad+'  End Site\n'+pad+'  {\n'+pad+'    OFFSET 0 5 0\n'+pad+'  }\n';return s+pad+'}\n'}let out='HIERARCHY\n'+joint('Hips',0),n=Math.max(1,Math.round(f.at(-1).t*fps)+1),j=0;out+='MOTION\nFrames: '+n+'\nFrame Time: '+1/fps+'\n';for(let i=0;i<n;i++){const t=i/fps;while(j+1<f.length&&f[j+1].t<t)j++;const a=f[j],b=f[Math.min(j+1,f.length-1)],q=mixFrame(a.q,b.q,clamp((t-a.t)/Math.max(1e-8,b.t-a.t),0,1)),v=[0,map.Hips.position.y*100,0];for(const r of order){const e=new T.Euler().setFromQuaternion(new T.Quaternion().fromArray(q[rig.bones.indexOf(map[r])]),'XYZ');v.push(...[e.x,e.y,e.z].map(T.MathUtils.radToDeg))}out+=v.map(x=>x.toFixed(5)).join(' ')+'\n'}download(out,'.bvh','text/plain');status('BVH exportiert.')});
 function tick(now){requestAnimationFrame(tick);if(playing&&frames.length){const t=playOffset+(now-playStart)/1000;if(t>=frames[op].t){idx=op;if($('loop').checked&&op>ip){idx=ip;playOffset=frames[ip].t;playStart=now}else playing=false;show()}else{while(idx<op&&frames[idx+1].t<=t)idx++;const a=frames[idx],b=frames[Math.min(idx+1,op)];rig.apply(mixFrame(a.q,b.q,clamp((t-a.t)/Math.max(1e-8,b.t-a.t),0,1)));refresh()}}if(live&&!playing&&!scanning&&!busy&&source&&pose&&video.readyState>=2&&(liveFrameSerial!==lastProcessedSerial||video.currentTime!==lastTime)&&now-lastDetect>=Math.max(1000/Number($('fps').value)*.80,detectCost*1.04)){const dt=now-lastDetect;lastDetect=now;const newVideoFrame=liveFrameSerial!==lastProcessedSerial;lastProcessedSerial=liveFrameSerial;if(lastTime>=0&&(video.currentTime<lastTime||video.currentTime-lastTime>.75)){rig.resetTracking(true);lastPoseTime=null;calibrationSamples=[];}lastTime=video.currentTime;try{const q=detect(hasVideoFrames&&newVideoFrame?liveMediaTime:video.currentTime);const rate=1000/Math.max(1,dt);rateAvg=rateAvg?rateAvg*.8+rate*.2:rate;$('rate').textContent=Math.round(rateAvg)+' FPS';if(record){const slot=Math.floor((now-recordStart)*fps/1000);if(slot>lastSlot){if(lastSlot>=0)drops+=Math.max(0,slot-lastSlot-1);lastSlot=slot;append(q,slot/fps);refresh()}}}catch(e){record=false;live=false;status('Trackingfehler: '+e.message)}}if(record&&source==='file'&&video.ended){record=false;live=false;status('Videoaufnahme beendet.')}updateLiveUI();if(now-lastRendered>=1000/30-1){lastRendered=now;controls.update();renderer.render(scene,camera)}}
 window.addEventListener('pagehide',()=>{if(source==='camera')stopSource()});document.addEventListener('visibilitychange',()=>{if(!document.hidden){lastTime=-1;lastPoseTime=null;rig.resetTracking(true);if(source==='camera'&&video.paused)video.play().catch(e=>status(e.message));}});setRig(kreiskickerRig(),false);updateLiveUI();status('Kreiskicker Original-Rig • 49 Bones • Live-Kamera starten');refreshCameras();mediaDevices?.addEventListener?.('devicechange',()=>refreshCameras());requestAnimationFrame(tick);
+if(window.cameraBoot){window.cameraBoot.connect(s=>startCamera(s).catch(e=>{status(e.message||String(e));cameraInfo(e.message||String(e));}));}
