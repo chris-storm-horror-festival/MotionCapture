@@ -1,4 +1,4 @@
-# KREISKICKER Motion Capture Studio — Alpha 1.4
+# KREISKICKER Motion Capture Studio — Alpha 1.5
 
 Browserbasiertes lokales Motion Capture für Godot 4 und Mixamo-GLB-Rigs.
 
@@ -48,3 +48,6 @@ Abhängigkeiten: Three.js 0.169.0, MediaPipe Tasks Vision 0.10.22-rc.20250304. I
 - Neue Videoframes statt wiederholter Analyse desselben Bildes (requestVideoFrameCallback, mit Browser-Fallback). Auto-Eingangsauflösung 480/640 längste Kante, High bis 960; 3D-Rendering auf 30 FPS begrenzt, Pixeldichte reduziert. Verarbeitung bleibt lokal; die tatsächlich erreichbare Rate hängt von Gerät und Modell ab.
 - Gesichtsorientierung aus Nase und Ohren, weniger rekursive Matrixupdates; synthetischer Rig-Regressionstest prüft Kalibrierung, Armhebung, gehaltene verdeckte Gelenke und Quaternionen. Der Pages-Build führt npm test aus.
 - Pages-Quelle GitHub Actions. Aktueller Deployment-Status im Actions-Tab. Keine echte Webcam-Messung, kein Original-Kreiskicker-Rig-Test in dieser Umgebung.
+
+## Alpha 1.5 — Original Kreiskicker Gold Rig
+Originalquelle: Kreiskicker Gold 0.6 VAR Mobile Test 0.2, assets/field/field_mixamo.glb. Die 49 Gelenke wurden mit assets/keeper/keeper_soccer_pack.glb und assets/allendorf/kits/generic_field.glb verglichen: Gelenknamen, Hierarchie, lokale Translation und Quaternionrotation identisch. Standardrig ist die Originalhierarchie, numerische Werte auf 9 Nachkommastellen gerundet. Die sichtbaren zylindrischen Knochen sind eine neue Vorschaugeometrie, nicht das originale Spieler-Mesh. Originales generic_field.glb kann lokal importiert werden. Fingerknochen bleiben vorhanden, ihre Einzelbewegungen werden nicht erfasst. Export GLB/JSON für Originalrig, BVH nur für optionales generisches Referenzrig. Godot-Laufzeitprüfung weiterhin erforderlich.
