@@ -1,4 +1,4 @@
-# KREISKICKER Motion Capture Studio — Alpha 1.5
+# KREISKICKER Motion Capture Studio — Alpha 1.6
 
 Browserbasiertes lokales Motion Capture für Godot 4 und Mixamo-GLB-Rigs.
 
@@ -51,3 +51,9 @@ Abhängigkeiten: Three.js 0.169.0, MediaPipe Tasks Vision 0.10.22-rc.20250304. I
 
 ## Alpha 1.5 — Original Kreiskicker Gold Rig
 Originalquelle: Kreiskicker Gold 0.6 VAR Mobile Test 0.2, assets/field/field_mixamo.glb. Die 49 Gelenke wurden mit assets/keeper/keeper_soccer_pack.glb und assets/allendorf/kits/generic_field.glb verglichen: Gelenknamen, Hierarchie, lokale Translation und Quaternionrotation identisch. Standardrig ist die Originalhierarchie, numerische Werte auf 9 Nachkommastellen gerundet. Die sichtbaren zylindrischen Knochen sind eine neue Vorschaugeometrie, nicht das originale Spieler-Mesh. Originales generic_field.glb kann lokal importiert werden. Fingerknochen bleiben vorhanden, ihre Einzelbewegungen werden nicht erfasst. Export GLB/JSON für Originalrig, BVH nur für optionales generisches Referenzrig. Godot-Laufzeitprüfung weiterhin erforderlich.
+
+## Alpha 1.6 — Mac / Webcam
+- Automatische Standardkamera ohne erzwungenen Front-/Rückkamera-Modus auf Desktop. Kameraauswahl über enumerateDevices, aktualisiert nach Freigabe und bei Gerätewechsel.
+- FaceTime HD, USB-Webcams und Continuity Camera können ausgewählt werden, sofern macOS und Browser diese als Videoeingabegeräte bereitstellen. Gewählte Geräte werden per deviceId angefordert. Nur Video, kein Mikrofon.
+- Mac: in Safari/Chrome den Kamerazugriff für die HTTPS-Webseite erlauben; gegebenenfalls Systemeinstellungen → Datenschutz & Sicherheit → Kamera prüfen. Kameranamen erscheinen häufig erst nach Freigabe. Status zeigt aktive Kamera und verfügbare Auflösung/FPS.
+- Safari-Fallback auf die Videozeit, wenn requestVideoFrameCallback ausbleibt. Original-Kreiskicker-Rig unverändert. Kein physischer Mac-Webcam-Test durchgeführt.
