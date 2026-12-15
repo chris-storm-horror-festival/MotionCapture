@@ -1,3 +1,4 @@
+import {attachVoice} from './voice.js?v=1.8';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -24,7 +25,7 @@ function setRig(obj,ref){if(!getBones(obj).length)throw Error('Das GLB enthält 
 function guard(){if(record||scanning||busy)throw Error('Aufnahme oder Analyse zuerst stoppen.');}
 function editGuard(){guard();if(!frames.length)throw Error('Kein Take vorhanden.');playing=false;live=false;}
 function stash(){undo.push({frames:structuredClone(frames),fps,idx,ip,op});if(undo.length>8)undo.shift();}
-function newTake(){if(frames.length&&!confirm('Bestehenden Take ersetzen?'))return false;if(frames.length)stash();frames=[];fps=Number($('fps').value);idx=ip=op=0;drops=0;lastSlot=-1;rig.resetTracking(true);resetCaptureState();refresh();return true;}
+function newTake(handsFree=false){if(frames.length&&!handsFree&&!confirm('Bestehenden Take ersetzen?'))return false;if(frames.length)stash();frames=[];fps=Number($('fps').value);idx=ip=op=0;drops=0;lastSlot=-1;rig.resetTracking(true);resetCaptureState();refresh();return true;}
 function show(){live=false;updateLiveUI();if(frames[idx])rig.apply(frames[idx].q);refresh();}
 click('genericRig',()=>{guard();if(!frames.length||confirm('Take verwerfen?'))setRig(referenceRig(),true)});
 click('reference',()=>{guard();if(!frames.length||confirm('Take verwerfen?'))setRig(kreiskickerRig(),false)});
@@ -146,23 +147,29 @@ function detect(sampleTime=performance.now()/1000){
  const q=rig.pose(w,l,threshold,Number($('smooth').value),dt);
  $('tracking').textContent=rig.reacquire>0?'WIEDERERKENNUNG':quality>=threshold?'TRACKING':'TEILTRACKING';captureDiagnostics(l,rig.metrics);return q;
 }
-click('calibrate',()=>{guard();if(!lastWorld||quality<.8||calibrationSamples.length<5)throw Error('Frontal und vollständig sichtbar stehen; mindestens fünf stabile Frames abwarten.');
+function calibrateLive(){guard();if(!lastWorld||quality<.8||calibrationSamples.length<5)throw Error('Frontal und vollständig sichtbar stehen; mindestens fünf stabile Frames abwarten.');
  const n=calibrationSamples.length,avg=Array.from({length:33},(_,i)=>({x:0,y:0,z:0}));for(const f of calibrationSamples)for(let i=0;i<33;i++)for(const k of ['x','y','z'])avg[i][k]+=f[i][k]/n;
  rig.calibrate(avg);status('Neutrale Blickrichtung aus '+n+' Frames kalibriert.');
-});
+}
+click('calibrate',calibrateLive);
 click('profile',()=>{const p=$('profileMode').value;const settings={sport:[.50,.25,30],balanced:[.55,.50,30],stable:[.65,.78,24]}[p];$('conf').value=settings[0];$('smooth').value=settings[1];$('fps').value=settings[2];$('confV').value=settings[0];$('smoothV').value=settings[1];status('Tracking-Profil '+p+' angewendet.')});
 function append(q,t){if(!q){drops++;return;}if(frames.length&&t<=frames.at(-1).t)return;frames.push({t,q:q.map(x=>x.slice()),quality});idx=op=frames.length-1;}
-click('record',()=>{guard();if(!source||!pose)throw Error('Kamera oder Video zuerst starten.');if(!newTake())return;playing=false;live=true;record=true;recordStart=performance.now();updateLiveUI();if(source==='file')video.play().catch(e=>status(e.message));status('Aufnahme läuft …')});
-click('end',()=>{record=false;live=false;if(source==='file')video.pause();if(frames.length){const t=frames[0].t;frames.forEach(f=>f.t-=t);idx=0;show()}status('Take gestoppt • '+frames.length+' Frames')});
-click('live',()=>{guard();if(!source)throw Error('Quelle fehlt.');playing=false;live=true;lastTime=-1;lastPoseTime=null;rig.resetTracking(true);if(source==='file')video.play().catch(e=>status(e.message));});
+function startTake(handsFree=false){guard();if(!source||!pose)throw Error('Kamera oder Video zuerst starten.');if(!newTake(handsFree))return;playing=false;live=true;record=true;recordStart=performance.now();updateLiveUI();if(source==='file')video.play().catch(e=>status(e.message));status('Aufnahme läuft …');}
+click('record',()=>startTake());
+function endTake(){if(!record)return;record=false;live=false;if(source==='file')video.pause();if(frames.length){const t=frames[0].t;frames.forEach(f=>f.t-=t);idx=0;show()}status('Take gestoppt • '+frames.length+' Frames');}
+click('end',endTake);
+function resumeLive(){guard();if(!source)throw Error('Kamera zuerst aktivieren.');playing=false;live=true;lastTime=-1;lastPoseTime=null;rig.resetTracking(true);if(source==='file')video.play().catch(e=>status(e.message));updateLiveUI();}
+click('live',resumeLive);
 function seekVideo(t){return new Promise((resolve,reject)=>{if(Math.abs(video.currentTime-t)<.0001&&video.readyState>=2){resolve();return;}const timer=setTimeout(()=>{video.removeEventListener('seeked',done);reject(Error('Video-Seeking Timeout.'))},6000);function done(){clearTimeout(timer);resolve()}video.addEventListener('seeked',done,{once:true});video.currentTime=t;})}
 click('scan',async()=>{guard();if(source!=='file'||!Number.isFinite(video.duration))throw Error('Zuerst ein lokales Video öffnen.');if(!newTake())return;scanning=true;cancel=false;live=false;playing=false;video.pause();try{const n=Math.ceil(video.duration*fps);if(n>36000)throw Error('Maximal 36.000 Frames pro Take. Video kürzen.');status('Frameanalyse läuft …');for(let i=0;i<n&&!cancel;i++){await seekVideo(Math.min(i/fps,Math.max(0,video.duration-.002)));append(detect(i/fps),i/fps);$('progress').value=(i+1)/n;if(i%5===0){refresh();await new Promise(r=>setTimeout(r,0))}}}finally{scanning=false;if(frames.length){const start=frames[0].t;frames.forEach(f=>f.t-=start);idx=0;show()}status((cancel?'Analyse abgebrochen':'Analyse fertig')+' • '+frames.length+' Frames');}});
 click('cancel',()=>{cancel=true});
 $('seek').oninput=()=>{if(record||scanning)return;playing=false;idx=Number($('seek').value);show()};tl.onclick=e=>{if(record||scanning||!frames.length)return;playing=false;idx=clamp(Math.round((e.offsetX-8)/Math.max(1,tl.clientWidth-16)*(frames.length-1)),0,frames.length-1);show()};
-click('play',()=>{editGuard();if(source==='file')video.pause();if(idx>=op||idx<ip)idx=ip;playOffset=frames[idx].t;playStart=performance.now();playing=true});
+function playTake(restart=false){editGuard();if(source==='file')video.pause();if(restart||idx>=op||idx<ip)idx=ip;playOffset=frames[idx].t;playStart=performance.now();playing=true;}
+click('play',()=>playTake());
 click('pause',()=>{playing=false;live=false});click('prev',()=>{editGuard();idx=Math.max(0,idx-1);show()});click('next',()=>{editGuard();idx=Math.min(frames.length-1,idx+1);show()});click('in',()=>{editGuard();ip=Math.min(idx,op);refresh()});click('out',()=>{editGuard();op=Math.max(idx,ip);refresh()});
 function normalize(){const t=frames[0]?.t||0;frames.forEach(f=>f.t-=t);idx=ip=0;op=Math.max(0,frames.length-1);show()}
-click('trim',()=>{editGuard();stash();frames=frames.slice(ip,op+1);normalize()});click('delete',()=>{editGuard();stash();const delta=idx+1<frames.length?frames[idx+1].t-frames[idx].t:1/fps;frames.splice(idx,1);for(let i=idx;i<frames.length;i++)frames[i].t-=delta;normalize()});click('undo',()=>{guard();if(!undo.length)return;playing=false;({frames,fps,idx,ip,op}=undo.pop());show()});
+click('trim',()=>{editGuard();stash();frames=frames.slice(ip,op+1);normalize()});click('delete',()=>{editGuard();stash();const delta=idx+1<frames.length?frames[idx+1].t-frames[idx].t:1/fps;frames.splice(idx,1);for(let i=idx;i<frames.length;i++)frames[i].t-=delta;normalize()});function restoreTake(){guard();if(!undo.length)throw Error('Keine vorherige Aufnahme verfügbar.');playing=false;({frames,fps,idx,ip,op}=undo.pop());show();status('Vorheriger Stand wiederhergestellt.');}
+click('undo',restoreTake);
 function rotate(range){editGuard();stash();const i=Number($('bone').value),r=['rx','ry','rz'].map(k=>T.MathUtils.degToRad(clamp(Number($(k).value)||0,-180,180))),q=new T.Quaternion().setFromEuler(new T.Euler(...r));for(let j=range?ip:idx;j<=(range?op:idx);j++)frames[j].q[i]=new T.Quaternion().fromArray(frames[j].q[i]).multiply(q).normalize().toArray();show()}
 click('edit',()=>rotate(false));click('editRange',()=>rotate(true));click('smoothTake',()=>{editGuard();stash();const sm=averageFrames(frames.slice(ip,op+1),Number($('window').value));frames.splice(ip,sm.length,...sm);show();status('Take geglättet.')});click('loopFix',()=>{editGuard();if(op-ip<4)throw Error('Mindestens 5 Frames.');stash();const n=Math.min(Math.floor((op-ip)/2),Math.max(2,Math.round(fps*.2))),mid=mixFrame(frames[ip].q,frames[op].q,.5);for(let i=0;i<n;i++){frames[ip+i].q=mixFrame(frames[ip+i].q,mid,1-i/n);frames[op-i].q=mixFrame(frames[op-i].q,mid,1-i/n)}show();status('Loop-Übergang geglättet.')});
 click('demo',()=>{guard();if(!newTake())return;const rest=rig.bones.map(b=>rig.rest.get(b).q.toArray());for(let i=0;i<=fps*2;i++){const q=rest.map(x=>x.slice()),phase=i/fps*Math.PI*2;for(const [r,m] of [['LeftUpLeg',1],['RightUpLeg',-1],['LeftArm',-1],['RightArm',1],['LeftLeg',-.5],['RightLeg',.5]]){const b=rig.map[r];if(!b)continue;const n=rig.bones.indexOf(b);q[n]=new T.Quaternion().fromArray(q[n]).multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(r.endsWith('Arm')?0:1,0,r.endsWith('Arm')?1:0),Math.sin(phase)*m*.5)).toArray()}frames.push({t:i/fps,q,quality:1})}idx=0;op=frames.length-1;show();status('Synthetische Demo geladen.')});
@@ -176,3 +183,17 @@ click('bvh',()=>{if(!reference||roles.some(r=>rig.map[r]?.name!=='mixamorig:'+r)
 function tick(now){requestAnimationFrame(tick);if(playing&&frames.length){const t=playOffset+(now-playStart)/1000;if(t>=frames[op].t){idx=op;if($('loop').checked&&op>ip){idx=ip;playOffset=frames[ip].t;playStart=now}else playing=false;show()}else{while(idx<op&&frames[idx+1].t<=t)idx++;const a=frames[idx],b=frames[Math.min(idx+1,op)];rig.apply(mixFrame(a.q,b.q,clamp((t-a.t)/Math.max(1e-8,b.t-a.t),0,1)));refresh()}}if(live&&!playing&&!scanning&&!busy&&source&&pose&&video.readyState>=2&&(liveFrameSerial!==lastProcessedSerial||video.currentTime!==lastTime)&&now-lastDetect>=Math.max(1000/Number($('fps').value)*.80,detectCost*1.04)){const dt=now-lastDetect;lastDetect=now;const newVideoFrame=liveFrameSerial!==lastProcessedSerial;lastProcessedSerial=liveFrameSerial;if(lastTime>=0&&(video.currentTime<lastTime||video.currentTime-lastTime>.75)){rig.resetTracking(true);lastPoseTime=null;calibrationSamples=[];}lastTime=video.currentTime;try{const q=detect(hasVideoFrames&&newVideoFrame?liveMediaTime:video.currentTime);const rate=1000/Math.max(1,dt);rateAvg=rateAvg?rateAvg*.8+rate*.2:rate;$('rate').textContent=Math.round(rateAvg)+' FPS';if(record){const slot=Math.floor((now-recordStart)*fps/1000);if(slot>lastSlot){if(lastSlot>=0)drops+=Math.max(0,slot-lastSlot-1);lastSlot=slot;append(q,slot/fps);refresh()}}}catch(e){record=false;live=false;status('Trackingfehler: '+e.message)}}if(record&&source==='file'&&video.ended){record=false;live=false;status('Videoaufnahme beendet.')}updateLiveUI();if(now-lastRendered>=1000/30-1){lastRendered=now;controls.update();renderer.render(scene,camera)}}
 window.addEventListener('pagehide',()=>{if(source==='camera')stopSource()});document.addEventListener('visibilitychange',()=>{if(!document.hidden){lastTime=-1;lastPoseTime=null;rig.resetTracking(true);if(source==='camera'&&video.paused)video.play().catch(e=>status(e.message));}});setRig(kreiskickerRig(),false);updateLiveUI();status('Kreiskicker Original-Rig • 49 Bones • Live-Kamera starten');refreshCameras();mediaDevices?.addEventListener?.('devicechange',()=>refreshCameras());requestAnimationFrame(tick);
 if(window.cameraBoot){window.cameraBoot.connect(s=>startCamera(s).catch(e=>{status(e.message||String(e));cameraInfo(e.message||String(e));}));}
+
+function voiceCommand(cmd){
+ switch(cmd){
+ case 'start': if(record)return 'Aufnahme läuft bereits';startTake(true);return '● Aufnahme gestartet';
+ case 'stop': if(!record)return 'Keine laufende Aufnahme';endTake();return '■ Aufnahme gestoppt';
+ case 'show': if(record)endTake();playTake(true);return '▶ Aufnahme wird gezeigt';
+ case 'erase': if(record)endTake();guard();if(!frames.length)throw Error('Keine Aufnahme zum Löschen.');stash();frames=[];idx=ip=op=drops=0;playing=false;live=false;rig.reset();refresh();if(source)resumeLive();status('Take gelöscht. Rückgängig möglich.');return 'Aufnahme gelöscht • „Rückgängig“ stellt sie wieder her';
+ case 'undo': restoreTake();return 'Aufnahme wiederhergestellt';
+ case 'live': resumeLive();return '● Live-Vorschau aktiv';
+ case 'pause': guard();playing=false;live=false;updateLiveUI();return 'Vorschau pausiert';
+ case 'calibrate': calibrateLive();return 'Neutralpose kalibriert';
+ }
+}
+attachVoice({button:$('voiceToggle'),state:$('voiceState'),last:$('voiceLast'),execute:voiceCommand});

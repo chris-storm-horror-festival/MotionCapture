@@ -60,3 +60,6 @@ Originalquelle: Kreiskicker Gold 0.6 VAR Mobile Test 0.2, assets/field/field_mix
 
 ## Alpha 1.7 — Kamera aktivieren
 Der grüne Button im Kopfbereich ruft getUserMedia unmittelbar beim Klick auf, auch wenn das 3D-Studio noch nicht geladen ist. Standardkamera ohne erzwungene Auflösung oder Ausrichtung; Mikrofon bleibt aus. Ein bereits geöffneter Stream wird an die Tracking-Engine übergeben. Falls die KI nicht lädt, bleibt das Kamerabild sichtbar. Kamera- und Berechtigungsfehler werden angezeigt. Physischer Mac-Test noch offen.
+
+## Alpha 1.8 — Sprachsteuerung
+Mikrofon im Studio ausdrücklich aktivieren. Deutsche Sprachbefehle Start, Stopp, Zeige, Löschen, Rückgängig, Live, Pause, Kalibrieren und Mikrofon aus. Start ersetzt vorhandenen Take ohne Dialog, vorheriger Stand bleibt im Undo-Verlauf; Löschen ist rückgängig machbar. Kein automatischer Mikrofonstart, nur vollständige bekannte Befehle, keine Audioaufnahme im Take. Je nach Browser kann der Sprachdienst Audio online verarbeiten. Chrome empfohlen, Safari je nach Unterstützung. Physischer Mikrofontest noch offen.
