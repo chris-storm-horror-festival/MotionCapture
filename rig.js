@@ -41,6 +41,29 @@ function legPlane(hip,knee,ankle){
  if(normal.length()<.12)return null;
  return normal.normalize();
 }
+// Analytic two-bone IK: preserve segment lengths and the measured knee bending plane.
+export function solveLegIK(hip,knee,ankle,target){
+ const a=hip.distanceTo(knee),b=knee.distanceTo(ankle),axis=target.clone().sub(hip),distance=axis.length();
+ if(a<1e-5||b<1e-5||distance<1e-5)return null;
+ axis.normalize();
+ const reach=T.MathUtils.clamp(distance,Math.abs(a-b)+1e-5,a+b-1e-5);
+ const along=(a*a-b*b+reach*reach)/(2*reach);
+ const bend=knee.clone().sub(hip);bend.addScaledVector(axis,-bend.dot(axis));
+ if(bend.lengthSq()<1e-9){
+   bend.copy(Math.abs(axis.z)<.8?v(0,0,1):v(1,0,0));bend.addScaledVector(axis,-bend.dot(axis));
+ }
+ bend.normalize();
+ return {knee:hip.clone().addScaledVector(axis,along).addScaledVector(bend,Math.sqrt(Math.max(0,a*a-along*along))),ankle:hip.clone().addScaledVector(axis,reach),reachable:Math.abs(reach-distance)<.001};
+}
+export function updateFootContact(state,point,quality,ground,scale,dt){
+ if(!point||quality<.65||ground===null||scale<.05){state.time=0;state.locked=false;state.previous=null;state.speed=0;return false;}
+ const speed=state.previous?Math.hypot(point.x-state.previous.x,point.y-state.previous.y)/Math.max(dt,1/120)/scale:Infinity;
+ state.previous={x:point.x,y:point.y};
+ state.speed=Number.isFinite(speed)?(state.speed??speed)*.65+speed*.35:1;
+ const near=Math.abs(point.y-ground)/scale<(state.locked?.065:.035);
+ if(!near||state.speed>(state.locked?.23:.12)){state.locked=false;state.time=0;return false;}
+ state.time+=dt;if(state.time>=.12)state.locked=true;return !!state.locked;
+}
 const primary={Hips:'Spine',Spine:'Spine1',Spine1:'Spine2',Spine2:'Neck',Neck:'Head',Head:'HeadTop_End'};
 for(const s of ['Left','Right'])for(const [a,b] of [['Shoulder','Arm'],['Arm','ForeArm'],['ForeArm','Hand'],['Hand','HandEnd'],['UpLeg','Leg'],['Leg','Foot'],['Foot','ToeBase'],['ToeBase','Toe_End']])primary[s+a]=s+b;
 const core=[11,12,23,24];
@@ -61,7 +84,7 @@ export class Rig{
    this.root=root;this.bones=getBones(root);this.map=map;this.rest=new Map();this.yaw=Q();
    root.updateMatrixWorld(true);
    for(const b of this.bones)this.rest.set(b,{q:b.quaternion.clone(),p:b.position.clone(),wq:b.getWorldQuaternion(Q()),wp:b.getWorldPosition(v())});
-   this.segmentLengths=Array(segments.length).fill(null);this.jointHeld=new Map();this.bodyOrientation=null;this.bodyUp=null;this.footNeutral={};this.lowerMetrics={Left:{quality:0},Right:{quality:0},yaw:0,turn:0,quality:0};this.previousYaw=null;this.turn=0;
+   this.floorImage=null;this.floorScale=0;this.contact={Left:{},Right:{}};this.footLockStrength=0;this.segmentLengths=Array(segments.length).fill(null);this.jointHeld=new Map();this.bodyOrientation=null;this.bodyUp=null;this.footNeutral={};this.lowerMetrics={Left:{quality:0},Right:{quality:0},yaw:0,turn:0,quality:0};this.previousYaw=null;this.turn=0;
    this.headNeutral=Q();this.headNeutralValid=false;this.headMetrics={quality:0,method:'—',yaw:0,pitch:0,roll:0};
    this.byBone=new Map(Object.entries(map).filter(([,b])=>b).map(([r,b])=>[b,r]));
    this.axes=new Map();for(const [role,b] of Object.entries(map)){if(!b)continue;const r=this.rest.get(b);let child=map[primary[role]];
@@ -74,7 +97,7 @@ export class Rig{
    this.resetTracking();this.reset();
  }
  reset(){for(const b of this.bones){const r=this.rest.get(b);b.quaternion.copy(r.q);b.position.copy(r.p);}this.root.updateMatrixWorld(true);}
- resetTracking(keepPose=false){this.filtered=null;this.velocity=null;this.valid=null;this.last=keepPose?this.snapshot():null;this.reacquire=keepPose ? .25 : 0;this.previousYaw=null;this.jointHeld.clear();this.bodyOrientation=null;this.bodyUp=null;}
+ resetTracking(keepPose=false){this.filtered=null;this.velocity=null;this.valid=null;this.last=keepPose?this.snapshot():null;this.reacquire=keepPose ? .25 : 0;this.previousYaw=null;this.jointHeld.clear();this.bodyOrientation=null;this.bodyUp=null;this.contact={Left:{},Right:{}};}
  calibrate(world){
    const m=this.map;if(!m.LeftUpLeg||!m.RightUpLeg)throw Error('Hüftknochen fehlen.');
    const p=world.map(a=>v(a.x,-a.y,-a.z));const measured=p[23].clone().sub(p[24]),shoulders=p[11].clone().sub(p[12]);
@@ -95,6 +118,44 @@ export class Rig{
      }
    }
    this.turn=0;this.segmentLengths=Array(segments.length).fill(null);constrainConfidence(corrected,world.map(x=>Math.min(x.visibility??1,x.presence??1)),this.segmentLengths,.55);this.resetTracking(true);
+ }
+ calibrateFloor(landmarks){
+   if(!landmarks||[0,23,24,29,30,31,32].some(i=>Math.min(landmarks[i]?.visibility??0,landmarks[i]?.presence??1)<.7))return false;
+   const ground=(landmarks[29].y+landmarks[30].y+landmarks[31].y+landmarks[32].y)/4,scale=ground-landmarks[0].y;
+   if(!Number.isFinite(scale)||scale<.15||scale>1.1)return false;
+   this.floorImage=ground;this.floorScale=scale;this.contact={Left:{},Right:{}};return true;
+ }
+ stabilizeFeet(landmarks,dt){
+   const strength=T.MathUtils.clamp(this.footLockStrength,0,1);
+   for(const [side,i] of [['Left',0],['Right',1]]){
+     const s=this.contact[side],heel=landmarks[29+i],toe=landmarks[31+i];
+     const hip=this.map[side+'UpLeg'],knee=this.map[side+'Leg'],foot=this.map[side+'Foot'];
+     if(!strength||!hip||!knee||!foot||this.floorImage===null){s.locked=false;s.anchor=null;continue;}
+     const q=Math.min(...[23+i,25+i,27+i,29+i,31+i].map(j=>Math.min(landmarks[j]?.visibility??0,landmarks[j]?.presence??1)));
+     const point=heel&&toe?{x:(heel.x+toe.x)/2,y:(heel.y+toe.y)/2}:null;
+     const flat=heel&&toe&&Math.abs(heel.y-toe.y)<this.floorScale*.07;
+     const locked=updateFootContact(s,flat?point:null,q,this.floorImage,this.floorScale,dt);
+     if(!locked){s.anchor=null;continue;}
+     const h=hip.getWorldPosition(v()),k=knee.getWorldPosition(v()),a=foot.getWorldPosition(v()),fq=foot.getWorldQuaternion(Q());
+     if(!s.anchor){s.anchor=a.clone();s.blend=0;}
+     s.blend=Math.min(1,(s.blend||0)+dt*7);
+     // A stationary ankle is anchored only while the image supports a contact.
+     // Release unreachable anchors rather than forcing a distorted stride.
+     if(a.distanceTo(s.anchor)>(h.distanceTo(k)+k.distanceTo(a))*.22){s.anchor=null;s.locked=false;s.time=0;continue;}
+     const target=a.clone().lerp(s.anchor,strength*s.blend),sol=solveLegIK(h,k,a,target);
+     if(!sol)continue;
+     const aim=(bone,from,to)=>{
+       if(from.lengthSq()<1e-10||to.lengthSq()<1e-10)return;
+       const world=Q().setFromUnitVectors(from.normalize(),to.normalize()).multiply(bone.getWorldQuaternion(Q()));
+       bone.quaternion.copy((bone.parent?.getWorldQuaternion(Q())||Q()).invert().multiply(world)).normalize();
+       bone.updateWorldMatrix(false,true);
+     };
+     aim(hip,k.clone().sub(h),sol.knee.clone().sub(h));
+     const k2=knee.getWorldPosition(v()),a2=foot.getWorldPosition(v());
+     aim(knee,a2.sub(k2),sol.ankle.clone().sub(k2));
+     foot.quaternion.copy((foot.parent?.getWorldQuaternion(Q())||Q()).invert().multiply(fq)).normalize();
+     foot.updateWorldMatrix(false,true);
+   }
  }
   targets(world,landmarks,smoothing,dt,threshold){const points=world.map(a=>v(a.x,-a.y,-a.z).applyQuaternion(this.yaw));const checked=constrainConfidence(points,landmarks.map(a=>T.MathUtils.clamp(Math.min(a.visibility??1,a.presence??1),0,1)),this.segmentLengths,threshold);const conf=checked.confidence;this.rejectedLandmarks=checked.rejected;
  if(!this.filtered){this.filtered=points.map(p=>p.clone());this.velocity=points.map(()=>v());this.valid=conf.map(c=>c>=threshold);}
@@ -248,6 +309,7 @@ export class Rig{
      b.updateWorldMatrix(false,false);
    }
    this.root.updateMatrixWorld(true);
+   this.stabilizeFeet(landmarks,dt);this.root.updateMatrixWorld(true);
    this.reacquire=Math.max(0,this.reacquire-dt);this.metrics=metrics;this.last=this.snapshot();return this.last;
  }
  snapshot(){return this.bones.map(b=>b.quaternion.toArray());}

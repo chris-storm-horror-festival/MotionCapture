@@ -84,3 +84,6 @@ Fußorientierung aus Knöchel, Ferse und Fußspitze (3D), neutrale Kalibrierung 
 
 ## Alpha 2.4 — Motion Stability
 Robuste gelernte Segmentlängen für die Erkennung von unsicheren Landmark-Ausreißern, unabhängige Hüft-/Schulterpaar-Prüfung, Erhaltung des zuletzt gemessenen Rumpftwists bei kurzzeitiger Verdeckung eines Paars, schnellere sichere Gelenkbewegung mit sanftem Wiedereinstieg nach Verdeckung. Diagnose zeigt Teiltracking, gefilterte Ausreißer und gehaltene Gelenke. Keine zusätzliche Kamera, kein Foot-IK; physischer Test offen.
+
+## Alpha 2.5 — experimentelle Standfuß-Stabilisierung
+Bodenreferenz aus kalibrierter frontaler 2D-Pose; Kontakt anhand ruhender Fersen/Fußspitzen in Bodennähe und Sichtbarkeit, mit Hysterese. Analytische Zwei-Bone-IK (Oberschenkel/Unterschenkel) hält die Knöchelposition bei erkanntem Standkontakt teilweise fest, berücksichtigt Beinlängen und Knieebene, erhält die Fußorientierung und löst den Anker bei Bewegung oder schlechter Sicht. Regler 0–100 %, Standard 40 %, nur nach Kalibrierung wirksam; Korrektur wird in den aufgenommenen Quaternionen gespeichert. Keine tatsächliche 3D-Bodenvermessung, keine Root-Translation, keine garantierte Fußfixierung bei Laufbewegungen oder Kamerabewegung. Synthetische Tests, realer Webcam-Test offen.
