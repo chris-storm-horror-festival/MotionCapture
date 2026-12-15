@@ -27,7 +27,7 @@ export class Rig{
    this.resetTracking();this.reset();
  }
  reset(){for(const b of this.bones){const r=this.rest.get(b);b.quaternion.copy(r.q);b.position.copy(r.p);}this.root.updateMatrixWorld(true);}
- resetTracking(keepPose=false){this.filtered=null;this.velocity=null;this.valid=null;this.last=keepPose?this.snapshot():null;this.reacquire=keepPose?.25:0;}
+ resetTracking(keepPose=false){this.filtered=null;this.velocity=null;this.valid=null;this.last=keepPose?this.snapshot():null;this.reacquire=keepPose ? .25 : 0;}
  calibrate(world){
    const m=this.map;if(!m.LeftUpLeg||!m.RightUpLeg)throw Error('Hüftknochen fehlen.');
    const p=world.map(a=>v(a.x,-a.y,-a.z));const measured=p[23].clone().sub(p[24]),shoulders=p[11].clone().sub(p[12]);
@@ -41,14 +41,14 @@ export class Rig{
  if(!this.filtered){this.filtered=points.map(p=>p.clone());this.velocity=points.map(()=>v());this.valid=conf.map(c=>c>=threshold);}
  for(let i=0;i<points.length;i++){
    const limit=this.valid[i]?Math.max(.25,threshold-.12):threshold;
-   if(conf[i]<limit){this.valid[i]=false;this.velocity[i].multiplyScalar(.5);continue;}
+   if(conf[i]<limit){this.valid[i]=false;conf[i]=0;this.velocity[i].multiplyScalar(.5);continue;}
    const p=this.filtered[i], delta=points[i].clone().sub(p), speed=delta.length()/dt;
    // Adaptive low-pass: faster motion raises bandwidth; low confidence reduces it.
    this.velocity[i].lerp(delta.clone().multiplyScalar(1/dt),1-Math.exp(-dt*12));
    const base=1.2+Math.pow(1-smoothing,2)*16, cutoff=base+Math.min(24,this.velocity[i].length()*2.2);
    const alpha=(1-Math.exp(-2*Math.PI*cutoff*dt))*(.45+.55*conf[i]);
    // Reject isolated, implausibly large jumps, but allow recovery after occlusion.
-   if(this.valid[i]&&speed>18&&conf[i]<.85){conf[i]*=.5;continue;}
+   if(this.valid[i]&&speed>18&&conf[i]<.85){this.valid[i]=false;conf[i]=0;continue;}
    p.addScaledVector(delta,this.valid[i]?alpha:Math.min(.8,alpha+.2));this.valid[i]=true;
  }
  const p=this.filtered,hip=mid(p[23],p[24]),chest=mid(p[11],p[12]),head=mid(p[7],p[8]),up=chest.clone().sub(hip),out={},c={};function put(n,a,ids){out[n]=a;c[n]=Math.min(...ids.map(i=>conf[i]));}put('Hips',hip,[23,24]);for(const [n,t] of [['Spine',.30],['Spine1',.60],['Spine2',.90]])put(n,hip.clone().addScaledVector(up,t),core);put('Neck',chest.clone().lerp(head,.40),[11,12,7,8]);put('Head',head,[7,8]);put('HeadTop_End',head.clone().add(head.clone().sub(chest).normalize().multiplyScalar(.15)),[7,8,11,12]);const ids={Left:[11,13,15,19,23,25,27,31,29],Right:[12,14,16,20,24,26,28,32,30]};for(const [s,i] of Object.entries(ids)){const [sh,el,wr,fi,h,k,a,t,heel]=i.map(x=>p[x]);const pinky=s==='Left'?17:18;const palm=mid(fi,p[pinky]);for(const [r,x,ix] of [['Shoulder',chest.clone().lerp(sh,.45),[11,12]],['Arm',sh,[i[0]]],['ForeArm',el,[i[1]]],['Hand',wr,[i[2]]],['HandEnd',palm,[i[3],pinky]],['UpLeg',h,[i[4]]],['Leg',k,[i[5]]],['Foot',a,[i[6]]],['ToeBase',t,[i[7],i[8]]],['Toe_End',t.clone().add(t.clone().sub(heel).normalize().multiplyScalar(.08)),[i[7],i[8]]]])put(s+r,x,ix);}
