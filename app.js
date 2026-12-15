@@ -1,4 +1,4 @@
-import {attachVoice} from './voice.js?v=1.8';
+import {attachVoice} from './voice.js?v=1.9';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
@@ -196,4 +196,4 @@ function voiceCommand(cmd){
  case 'calibrate': calibrateLive();return 'Neutralpose kalibriert';
  }
 }
-attachVoice({button:$('voiceToggle'),state:$('voiceState'),last:$('voiceLast'),execute:voiceCommand});
+attachVoice({button:$('voiceToggle'),state:$('voiceState'),last:$('voiceLast'),meter:$('micMeter'),dbLabel:$('micDb'),device:$('micDevice'),permission:$('micPermission'),speechState:$('speechState'),execute:voiceCommand});

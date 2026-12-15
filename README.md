@@ -63,3 +63,6 @@ Der grüne Button im Kopfbereich ruft getUserMedia unmittelbar beim Klick auf, a
 
 ## Alpha 1.8 — Sprachsteuerung
 Mikrofon im Studio ausdrücklich aktivieren. Deutsche Sprachbefehle Start, Stopp, Zeige, Löschen, Rückgängig, Live, Pause, Kalibrieren und Mikrofon aus. Start ersetzt vorhandenen Take ohne Dialog, vorheriger Stand bleibt im Undo-Verlauf; Löschen ist rückgängig machbar. Kein automatischer Mikrofonstart, nur vollständige bekannte Befehle, keine Audioaufnahme im Take. Je nach Browser kann der Sprachdienst Audio online verarbeiten. Chrome empfohlen, Safari je nach Unterstützung. Physischer Mikrofontest noch offen.
+
+## Alpha 1.9 — Mikrofonfreigabe und Live-Pegel
+Der Button fordert getUserMedia({audio:true,video:false}) direkt an. Freigabestatus, Gerätename und tatsächlicher RMS-Pegel (dBFS, −60 bis 0) über Web Audio; keine Wiedergabe über Lautsprecher und keine Speicherung des Audios im Take. Spracherkennung und Pegel haben getrennte Zustände, sodass der Pegel auch bei fehlgeschlagenem Sprachdienst weiterläuft. Beim Deaktivieren oder Verlassen werden alle Mikrofontracks beendet. Browser können bereits erteilte Berechtigungen ohne erneuten Dialog verwenden. Physischer Mac-Test noch offen.
