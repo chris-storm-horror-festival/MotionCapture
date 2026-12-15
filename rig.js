@@ -8,6 +8,24 @@ const norm=s=>s.toLowerCase().replace(/^.*[:|]/,'').replace(/^mixamorig\d*/,'').
 export function getBones(root){const a=[];root.traverse(o=>{if(o.isBone)a.push(o)});return a;}
 export function autoMap(root){const b=getBones(root);return Object.fromEntries(roles.map(r=>[r,b.find(x=>norm(x.name)===norm(r))||null]));}
 function basis(right,up){const x=right.clone().normalize(),y=up.clone().addScaledVector(x,-up.dot(x)).normalize(),z=x.clone().cross(y).normalize();if(x.lengthSq()<.5||y.lengthSq()<.5||z.lengthSq()<.5)return null;return Q().setFromRotationMatrix(new T.Matrix4().makeBasis(x,y,z));}
+// Head orientation from 3D facial landmarks, independent of body direction.
+export function headOrientation(p,conf,threshold=.45){
+ const usable=ids=>ids.every(i=>conf[i]>=threshold&&p[i]&&Number.isFinite(p[i].lengthSq()));
+ const confidence=ids=>Math.min(...ids.map(i=>conf[i]));
+ if(usable([0,7,8])){
+   const right=p[7].clone().sub(p[8]),forward=p[0].clone().sub(mid(p[7],p[8]));
+   if(right.length()>.025&&forward.length()>.025){
+     const up=forward.clone().cross(right);
+     if(up.lengthSq()>1e-8){const q=basis(right,up);if(q)return {q,quality:confidence([0,7,8]),method:'Nase / Ohren'};}
+   }
+ }
+ // Fallback when ears are occluded: eye line and eye-to-mouth axis.
+ if(usable([2,5,9,10])){
+   const right=p[2].clone().sub(p[5]),up=mid(p[2],p[5]).sub(mid(p[9],p[10]));
+   if(right.length()>.015&&up.length()>.015){const q=basis(right,up);if(q)return {q,quality:confidence([2,5,9,10])*.9,method:'Augen / Mund'};}
+ }
+ return null;
+}
 const primary={Hips:'Spine',Spine:'Spine1',Spine1:'Spine2',Spine2:'Neck',Neck:'Head',Head:'HeadTop_End'};
 for(const s of ['Left','Right'])for(const [a,b] of [['Shoulder','Arm'],['Arm','ForeArm'],['ForeArm','Hand'],['Hand','HandEnd'],['UpLeg','Leg'],['Leg','Foot'],['Foot','ToeBase'],['ToeBase','Toe_End']])primary[s+a]=s+b;
 const core=[11,12,23,24];
@@ -16,6 +34,7 @@ export class Rig{
    this.root=root;this.bones=getBones(root);this.map=map;this.rest=new Map();this.yaw=Q();
    root.updateMatrixWorld(true);
    for(const b of this.bones)this.rest.set(b,{q:b.quaternion.clone(),p:b.position.clone(),wq:b.getWorldQuaternion(Q()),wp:b.getWorldPosition(v())});
+   this.headNeutral=Q();this.headNeutralValid=false;this.headMetrics={quality:0,method:'—',yaw:0,pitch:0,roll:0};
    this.byBone=new Map(Object.entries(map).filter(([,b])=>b).map(([r,b])=>[b,r]));
    this.axes=new Map();for(const [role,b] of Object.entries(map)){if(!b)continue;const r=this.rest.get(b);let child=map[primary[role]];
      // Many exported Mixamo rigs omit terminal bones; infer directions from finger children or the preceding segment.
@@ -35,7 +54,12 @@ export class Rig{
    const rest=this.rest.get(m.LeftUpLeg).wp.clone().sub(this.rest.get(m.RightUpLeg).wp);rest.y=0;
    if(measured.lengthSq()<.002||shoulders.lengthSq()<.002||rest.lengthSq()<.0001)throw Error('Für Kalibrierung frontal und aufrecht stehen.');
    measured.normalize();shoulders.normalize();if(measured.dot(shoulders)<.65)throw Error('Schultern und Hüfte frontal ausrichten.');
-   measured.add(shoulders).normalize();this.yaw.setFromUnitVectors(measured,rest.normalize());this.resetTracking(true);
+   measured.add(shoulders).normalize();this.yaw.setFromUnitVectors(measured,rest.normalize());
+   const corrected=p.map(x=>x.applyQuaternion(this.yaw));
+   const chest=basis(corrected[11].clone().sub(corrected[12]),mid(corrected[11],corrected[12]).sub(mid(corrected[23],corrected[24])));
+   const face=headOrientation(corrected,world.map(x=>Math.min(x.visibility??1,x.presence??1)),.45);
+   if(chest&&face){this.headNeutral.copy(chest).invert().multiply(face.q);this.headNeutralValid=true;}
+   this.resetTracking(true);
  }
   targets(world,landmarks,smoothing,dt,threshold){const points=world.map(a=>v(a.x,-a.y,-a.z).applyQuaternion(this.yaw));const conf=landmarks.map(a=>T.MathUtils.clamp(Math.min(a.visibility??1,a.presence??1),0,1));
  if(!this.filtered){this.filtered=points.map(p=>p.clone());this.velocity=points.map(()=>v());this.valid=conf.map(c=>c>=threshold);}
@@ -66,9 +90,18 @@ export class Rig{
    const restHips=restHipRight&&restUp?basis(restHipRight,restUp):null,restChest=restChestRight&&restUp?basis(restChestRight,restUp):null;
    const deltaHip=hipsFrame&&restHips?hipsFrame.clone().multiply(restHips.clone().invert()):null;
    const deltaChest=chestFrame&&restChest?chestFrame.clone().multiply(restChest.clone().invert()):null;
-   const earRight=p[7].clone().sub(p[8]),earMid=mid(p[7],p[8]),face=p[0].clone().sub(earMid),headUp=face.clone().cross(earRight);
-   if(headUp.dot(bodyUp)<0)headUp.negate();
-   const headFrame=basis(earRight,headUp),deltaHead=headFrame&&restChest?headFrame.clone().multiply(restChest.clone().invert()):null;
+   const head=headOrientation(p,conf,Math.max(.35,threshold-.08));
+   let deltaHead=null,headQuality=0;
+   if(head&&chestFrame&&restChest){
+     // Store the neutral face relative to the chest, not to the camera.
+     const relative=chestFrame.clone().invert().multiply(head.q).multiply(this.headNeutral.clone().invert());
+     const e=new T.Euler().setFromQuaternion(relative,'YXZ');
+     e.x=T.MathUtils.clamp(e.x,-.96,.96);e.y=T.MathUtils.clamp(e.y,-1.48,1.48);e.z=T.MathUtils.clamp(e.z,-.79,.79);
+     deltaHead=chestFrame.clone().multiply(Q().setFromEuler(e)).multiply(restChest.clone().invert());
+     headQuality=head.quality;
+     this.headMetrics={quality:headQuality,method:head.method,yaw:T.MathUtils.radToDeg(e.y),pitch:T.MathUtils.radToDeg(e.x),roll:T.MathUtils.radToDeg(e.z)};
+   }else this.headMetrics={...this.headMetrics,quality:0,method:'HOLD'};
+
    for(let i=0;i<this.bones.length;i++){
      const b=this.bones[i],role=this.byBone.get(b),r=this.rest.get(b),next=primary[role],axis=this.axes.get(role);
      if(!role||!next)continue;metrics.mapped++;
@@ -79,8 +112,14 @@ export class Rig{
        desired=pq.clone().invert().multiply(deltaHip.clone().slerp(deltaChest,amount)).multiply(r.wq);
        quality=Math.min(...core.map(i=>conf[i]));
      }
-     if(role==='Head'&&deltaHead&&Math.min(conf[0],conf[7],conf[8])>=threshold){desired=pq.clone().invert().multiply(deltaHead).multiply(r.wq);quality=Math.min(conf[0],conf[7],conf[8]);}
-     if(!desired&&axis&&t[next]&&t[role]){
+     if(role==='Head'||role==='Neck'){
+       if(deltaHead&&headQuality>=Math.max(.35,threshold-.08)){
+         const d=role==='Neck'&&deltaChest?deltaChest.clone().slerp(deltaHead,.30):deltaHead;
+         desired=pq.clone().invert().multiply(d).multiply(r.wq);quality=headQuality;
+       }
+       // Keep the last local head/neck orientation if the face is obscured.
+     }
+     if(role!=='Head'&&role!=='Neck'&&!desired&&axis&&t[next]&&t[role]){
        const d=t[next].clone().sub(t[role]);if(d.lengthSq()>1e-7){
          d.normalize();
          // Start from the preceding local pose, rather than a rest-axis flip every frame.

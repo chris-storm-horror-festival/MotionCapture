@@ -66,3 +66,6 @@ Mikrofon im Studio ausdrücklich aktivieren. Deutsche Sprachbefehle Start, Stopp
 
 ## Alpha 1.9 — Mikrofonfreigabe und Live-Pegel
 Der Button fordert getUserMedia({audio:true,video:false}) direkt an. Freigabestatus, Gerätename und tatsächlicher RMS-Pegel (dBFS, −60 bis 0) über Web Audio; keine Wiedergabe über Lautsprecher und keine Speicherung des Audios im Take. Spracherkennung und Pegel haben getrennte Zustände, sodass der Pegel auch bei fehlgeschlagenem Sprachdienst weiterläuft. Beim Deaktivieren oder Verlassen werden alle Mikrofontracks beendet. Browser können bereits erteilte Berechtigungen ohne erneuten Dialog verwenden. Physischer Mac-Test noch offen.
+
+## Alpha 2.0 — Kopf- und Hals-Tracking
+3D-Pose-Landmarks (Nase/Ohren, ersatzweise Augen/Mund), relative Neutralpose zum Brustkorb, begrenzte Dreh-, Nick- und Neigungswinkel, 30 % Halsanteil und vollständiges Head-Retargeting. Bei verdecktem Gesicht wird die letzte lokale Kopfpose gehalten. Anzeige von Kopfkonfidenz und relativen Winkeln. Kein separates Face-Mesh-Modell und keine Mimik/Augenbewegungen; volle Körpererkennung weiterhin nötig. Synthetische Tests prüfen alle drei Achsen und verdeckte Gesichtspunkte. Physische Webcam-Prüfung offen.

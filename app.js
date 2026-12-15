@@ -3,7 +3,7 @@ import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
-import {referenceRig,kreiskickerRig,kreiskickerBones,Rig,roles,getBones,mixFrame,averageFrames,spec} from './rig.js?v=1.5';
+import {referenceRig,kreiskickerRig,kreiskickerBones,Rig,roles,getBones,mixFrame,averageFrames,spec} from './rig.js?v=2.0';
 const $=s=>document.getElementById(s),video=$('video'),canvas=$('overlay'),ctx=canvas.getContext('2d'),tl=$('timeline'),tc=tl.getContext('2d');
 const status=s=>{$('status').textContent=s;$('log').textContent=new Date().toLocaleTimeString()+' '+s+'\n'+$('log').textContent.slice(0,3500)};
 const click=(s,f)=>$(s).onclick=async()=>{try{await f()}catch(e){status(e.message||String(e));console.error(e)}};
@@ -117,6 +117,8 @@ change('videoFile',async e=>{guard();const f=e.target.files[0];if(!f)return;busy
 change('model',async()=>{guard();if(source){busy=true;try{await init();lastTime=-1;rig.resetTracking(true);resetCaptureState()}finally{busy=false}}});
 function overlay(l){if(!video.videoWidth)return;if(canvas.width!==video.videoWidth||canvas.height!==video.videoHeight){canvas.width=video.videoWidth;canvas.height=video.videoHeight}ctx.clearRect(0,0,canvas.width,canvas.height);if(!l)return;const w=canvas.width,h=canvas.height,min=Number($('conf').value);ctx.lineWidth=Math.max(2,w/340);for(const {start,end} of vision.PoseLandmarker.POSE_CONNECTIONS){const a=l[start],b=l[end];if(Math.min(a.visibility??1,b.visibility??1)<min)continue;ctx.strokeStyle='#75ffb5';ctx.beginPath();ctx.moveTo(a.x*w,a.y*h);ctx.lineTo(b.x*w,b.y*h);ctx.stroke();}for(const p of l){if((p.visibility??1)<min)continue;ctx.fillStyle='#e7fff0';ctx.beginPath();ctx.arc(p.x*w,p.y*h,Math.max(2,w/270),0,Math.PI*2);ctx.fill()}}
 function captureDiagnostics(l,rigStats){
+ const hm=rigStats?rig.headMetrics:null;$('headQuality').textContent=hm&&hm.quality>0?Math.round(hm.quality*100)+'% • '+hm.method:'HOLD / —';
+ $('headAngles').textContent=hm&&hm.quality>0?[hm.yaw,hm.pitch,hm.roll].map(x=>Math.round(x)+'°').join(' / '):'— / — / —';
  const confidence=i=>l?Math.min(l[i]?.visibility??0,l[i]?.presence??1):0;
  const groups={torso:[11,12,23,24],leftArm:[11,13,15],rightArm:[12,14,16],leftLeg:[23,25,27,29,31],rightLeg:[24,26,28,30,32]};
  for(const [id,indices] of Object.entries(groups)){const el=$('q_'+id);if(!el)continue;const q=indices.reduce((s,i)=>s+confidence(i),0)/indices.length;el.textContent=Math.round(q*100)+'%';el.style.color=q>=.75?'#78ecad':q>=.45?'#e9b569':'#ff9292';}
@@ -143,12 +145,12 @@ function detect(sampleTime=performance.now()/1000){
  }
  if(trackingLost){rig.resetTracking(true);trackingLost=false;}
  lostTime=0;lastWorld=w;lastLandmarks=l;
- if(quality>=.80&&core.every(i=>(l[i].visibility??0)>=.70)){calibrationSamples.push(w.map(p=>({x:p.x,y:p.y,z:p.z})));if(calibrationSamples.length>12)calibrationSamples.shift();}else calibrationSamples=[];
+ if(quality>=.80&&core.every(i=>(l[i].visibility??0)>=.70)){calibrationSamples.push(w.map((p,i)=>({x:p.x,y:p.y,z:p.z,visibility:l[i].visibility??1,presence:l[i].presence??1})));if(calibrationSamples.length>12)calibrationSamples.shift();}else calibrationSamples=[];
  const q=rig.pose(w,l,threshold,Number($('smooth').value),dt);
  $('tracking').textContent=rig.reacquire>0?'WIEDERERKENNUNG':quality>=threshold?'TRACKING':'TEILTRACKING';captureDiagnostics(l,rig.metrics);return q;
 }
 function calibrateLive(){guard();if(!lastWorld||quality<.8||calibrationSamples.length<5)throw Error('Frontal und vollständig sichtbar stehen; mindestens fünf stabile Frames abwarten.');
- const n=calibrationSamples.length,avg=Array.from({length:33},(_,i)=>({x:0,y:0,z:0}));for(const f of calibrationSamples)for(let i=0;i<33;i++)for(const k of ['x','y','z'])avg[i][k]+=f[i][k]/n;
+ const n=calibrationSamples.length,avg=Array.from({length:33},()=>({x:0,y:0,z:0,visibility:0,presence:0}));for(const f of calibrationSamples)for(let i=0;i<33;i++)for(const k of ['x','y','z','visibility','presence'])avg[i][k]+=(f[i][k]??1)/n;
  rig.calibrate(avg);status('Neutrale Blickrichtung aus '+n+' Frames kalibriert.');
 }
 click('calibrate',calibrateLive);

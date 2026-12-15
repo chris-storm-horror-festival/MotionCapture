@@ -30,3 +30,38 @@ console.log('PASS: reference rig, calibration, raised arm, occlusion hold, reacq
 const original=new Rig(kreiskickerRig());assert.equal(original.bones.length,49);assert.deepEqual(original.names(),kreiskickerBones.map(b=>b[0]));for(let i=0;i<49;i++){const [n,parent,pos,rot]=kreiskickerBones[i],bone=original.bones[i];assert.equal(bone.parent.isBone?bone.parent.name:null,parent<0?null:kreiskickerBones[parent][0]);assert(bone.position.distanceTo(new T.Vector3(...pos))<1e-8);assert(Math.abs(bone.quaternion.dot(new T.Quaternion(...rot)))>0.99999999);}
 original.calibrate(p);for(let i=0;i<60;i++){const q=original.pose(p,p,.55,.3,1/30);assert.equal(q.length,49);for(const x of q){assert(x.every(Number.isFinite));assert(Math.abs(Math.hypot(...x)-1)<1e-5);}}
 console.log('PASS: original 49-bone Kreiskicker hierarchy, rest transforms and retargeting.');
+
+// Head motion with the original 49-bone rig: rotate the face alone, keep torso fixed.
+const hrig=new Rig(kreiskickerRig());
+const neutral=p.map(a=>({...a,visibility:1,presence:1}));
+const center=new T.Vector3(0,1.59,0);
+const faceIndices=[0,7,8];
+function headPose(axis,angle){
+ const sample=neutral.map(a=>({...a}));
+ for(const i of faceIndices){
+   const a=neutral[i],point=new T.Vector3(a.x,-a.y,-a.z).sub(center).applyAxisAngle(axis,angle).add(center);
+   sample[i]={x:point.x,y:-point.y,z:-point.z,visibility:1,presence:1};
+ }
+ return sample;
+}
+hrig.calibrate(neutral);
+const settle=(sample)=>{for(let i=0;i<90;i++)hrig.pose(sample,sample,.55,.3,1/30);};
+settle(neutral);
+const neutralHead=hrig.map.Head.getWorldQuaternion(new T.Quaternion());
+const neutralChest=hrig.map.Spine2.getWorldQuaternion(new T.Quaternion());
+for(const [axis,key] of [[new T.Vector3(0,1,0),'yaw'],[new T.Vector3(1,0,0),'pitch'],[new T.Vector3(0,0,1),'roll']]){
+ settle(headPose(axis,.50));
+ const head=hrig.map.Head.getWorldQuaternion(new T.Quaternion());
+ assert(head.angleTo(neutralHead)>.30,key+' head movement');
+ assert(Math.abs(hrig.headMetrics[key])>20,key+' diagnostic angle');
+ assert(hrig.map.Spine2.getWorldQuaternion(new T.Quaternion()).angleTo(neutralChest)<.01,'head must not move torso');
+ settle(neutral);
+ assert(hrig.map.Head.getWorldQuaternion(new T.Quaternion()).angleTo(neutralHead)<.03,'returns to neutral');
+}
+settle(headPose(new T.Vector3(0,1,0),.5));
+const heldHead=hrig.map.Head.quaternion.clone();
+const hidden=neutral.map((a,i)=>({...a,visibility:[0,2,5,7,8,9,10].includes(i)?0:1}));
+settle(hidden);
+assert(hrig.map.Head.quaternion.angleTo(heldHead)<.0001,'occlusion hold');
+assert.equal(hrig.headMetrics.quality,0);
+console.log('PASS: original rig head yaw, pitch, roll, neutral return, torso isolation and occlusion hold.');
