@@ -5,7 +5,7 @@ import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
-import {referenceRig,kreiskickerRig,kreiskickerBones,Rig,roles,getBones,mixFrame,averageFrames,spec} from './rig.js?v=2.3';
+import {referenceRig,kreiskickerRig,kreiskickerBones,Rig,roles,getBones,mixFrame,averageFrames,spec} from './rig.js?v=2.4';
 const $=s=>document.getElementById(s),video=$('video'),canvas=$('overlay'),ctx=canvas.getContext('2d'),tl=$('timeline'),tc=tl.getContext('2d');
 const status=s=>{$('status').textContent=s;$('log').textContent=new Date().toLocaleTimeString()+' '+s+'\n'+$('log').textContent.slice(0,3500)};
 const click=(s,f)=>$(s).onclick=async()=>{try{await f()}catch(e){status(e.message||String(e));console.error(e)}};
@@ -122,6 +122,7 @@ change('videoFile',async e=>{guard();const f=e.target.files[0];if(!f)return;busy
 change('model',async()=>{guard();if(source){busy=true;try{await init();lastTime=-1;rig.resetTracking(true);resetCaptureState()}finally{busy=false}}});
 function overlay(l){if(!video.videoWidth)return;if(canvas.width!==video.videoWidth||canvas.height!==video.videoHeight){canvas.width=video.videoWidth;canvas.height=video.videoHeight}ctx.clearRect(0,0,canvas.width,canvas.height);if(!l)return;const w=canvas.width,h=canvas.height,min=Number($('conf').value);ctx.lineWidth=Math.max(2,w/340);for(const {start,end} of vision.PoseLandmarker.POSE_CONNECTIONS){const a=l[start],b=l[end];if(Math.min(a.visibility??1,b.visibility??1)<min)continue;ctx.strokeStyle='#75ffb5';ctx.beginPath();ctx.moveTo(a.x*w,a.y*h);ctx.lineTo(b.x*w,b.y*h);ctx.stroke();}for(const p of l){if((p.visibility??1)<min)continue;ctx.fillStyle='#e7fff0';ctx.beginPath();ctx.arc(p.x*w,p.y*h,Math.max(2,w/270),0,Math.PI*2);ctx.fill()}}
 function captureDiagnostics(l,rigStats){
+ $('stabilityInfo').textContent=rigStats?(rigStats.partialTorso?'Teiltracking':'Volltracking')+' · '+(rigStats.rejected||0)+' Ausreißer gefiltert · '+rigStats.held+' Gelenke gehalten':'—';
  const lm=rigStats?rig.lowerMetrics:null;for(const side of ['Left','Right']){const f=lm?.[side];$('foot'+side).textContent=f&&f.quality>0?Math.round(f.quality*100)+'%':'HOLD';$('knee'+side).textContent=f?.knee!=null?Math.round(f.knee)+'°':'—';}$('bodyRotation').textContent=lm?.quality>0?Math.round(lm.yaw)+'° / '+Math.round(lm.turn)+'°':'— / —';
  const hm=rigStats?rig.headMetrics:null;$('headQuality').textContent=hm&&hm.quality>0?Math.round(hm.quality*100)+'% • '+hm.method:'HOLD / —';
  $('headAngles').textContent=hm&&hm.quality>0?[hm.yaw,hm.pitch,hm.roll].map(x=>Math.round(x)+'°').join(' / '):'— / — / —';
@@ -143,8 +144,9 @@ function detect(sampleTime=performance.now()/1000){
  const l=result.landmarks[0],w=result.worldLandmarks[0];overlay(l);
  const valid=l?.length===33&&w?.length===33&&w.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.z));
  const threshold=Number($('conf').value),core=[11,12,23,24];quality=valid?core.reduce((a,i)=>a+Math.min(l[i].visibility??0,l[i].presence??1),0)/4:0;
+ const pairQuality=valid?Math.max(...[[11,12],[23,24]].map(pair=>Math.min(...pair.map(i=>Math.min(l[i].visibility??0,l[i].presence??1))))):0;
  $('quality').textContent=Math.round(quality*100)+'%';if($('latency'))$('latency').textContent=Math.round(detectCost)+' ms';
- if(!valid||quality<(trackingLost?threshold:Math.max(.35,threshold-.07))){
+ if(!valid||pairQuality<(trackingLost?threshold:Math.max(.35,threshold-.07))){
    lostTime+=dt;lastWorld=null;lastLandmarks=null;calibrationSamples=[];
    if(lostTime>.28&&!trackingLost){rig.resetTracking(true);trackingLost=true;}
    $('tracking').textContent=valid?'SCHWACH • HOLD':'KEINE PERSON • HOLD';captureDiagnostics(valid?l:null,null);return null;
@@ -153,7 +155,7 @@ function detect(sampleTime=performance.now()/1000){
  lostTime=0;lastWorld=w;lastLandmarks=l;
  if(quality>=.80&&core.every(i=>(l[i].visibility??0)>=.70)){calibrationSamples.push(w.map((p,i)=>({x:p.x,y:p.y,z:p.z,visibility:l[i].visibility??1,presence:l[i].presence??1})));if(calibrationSamples.length>12)calibrationSamples.shift();}else calibrationSamples=[];
  const q=rig.pose(w,l,threshold,Number($('smooth').value),dt);
- $('tracking').textContent=rig.reacquire>0?'WIEDERERKENNUNG':quality>=threshold?'TRACKING':'TEILTRACKING';captureDiagnostics(l,rig.metrics);return q;
+ $('tracking').textContent=rig.reacquire>0?'WIEDERERKENNUNG':rig.metrics.partialTorso||quality<threshold?'TEILTRACKING':'TRACKING';captureDiagnostics(l,rig.metrics);return q;
 }
 function calibrateLive(){guard();if(!lastWorld||quality<.8||calibrationSamples.length<5)throw Error('Frontal und vollständig sichtbar stehen; mindestens fünf stabile Frames abwarten.');
  const n=calibrationSamples.length,avg=Array.from({length:33},()=>({x:0,y:0,z:0,visibility:0,presence:0}));for(const f of calibrationSamples)for(let i=0;i<33;i++)for(const k of ['x','y','z','visibility','presence'])avg[i][k]+=(f[i][k]??1)/n;

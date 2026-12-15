@@ -44,12 +44,24 @@ function legPlane(hip,knee,ankle){
 const primary={Hips:'Spine',Spine:'Spine1',Spine1:'Spine2',Spine2:'Neck',Neck:'Head',Head:'HeadTop_End'};
 for(const s of ['Left','Right'])for(const [a,b] of [['Shoulder','Arm'],['Arm','ForeArm'],['ForeArm','Hand'],['Hand','HandEnd'],['UpLeg','Leg'],['Leg','Foot'],['Foot','ToeBase'],['ToeBase','Toe_End']])primary[s+a]=s+b;
 const core=[11,12,23,24];
+// Reject low-confidence limb-length spikes against robust learned segment lengths.
+const segments=[[11,13],[13,15],[12,14],[14,16],[23,25],[25,27],[24,26],[26,28],[29,31],[30,32]];
+export function constrainConfidence(points,confidence,lengths,threshold){
+ const c=confidence.slice();let rejected=0;
+ for(let i=0;i<segments.length;i++){
+   const [a,b]=segments[i],len=points[a].distanceTo(points[b]),q=Math.min(c[a],c[b]),ref=lengths[i];
+   if(q<Math.max(.35,threshold-.1)||!Number.isFinite(len))continue;
+   if(ref&&q<.88&&(len>ref*1.85||len<ref*.42)){const bad=c[a]<c[b]?a:b;c[bad]=0;rejected++;continue;}
+   if(q>=.8&&len>.025&&(!ref||len/ref>.65&&len/ref<1.55))lengths[i]=ref?ref*.97+len*.03:len;
+ }
+ return {confidence:c,rejected};
+}
 export class Rig{
  constructor(root,map=autoMap(root)){
    this.root=root;this.bones=getBones(root);this.map=map;this.rest=new Map();this.yaw=Q();
    root.updateMatrixWorld(true);
    for(const b of this.bones)this.rest.set(b,{q:b.quaternion.clone(),p:b.position.clone(),wq:b.getWorldQuaternion(Q()),wp:b.getWorldPosition(v())});
-   this.footNeutral={};this.lowerMetrics={Left:{quality:0},Right:{quality:0},yaw:0,turn:0,quality:0};this.previousYaw=null;this.turn=0;
+   this.segmentLengths=Array(segments.length).fill(null);this.jointHeld=new Map();this.bodyOrientation=null;this.bodyUp=null;this.footNeutral={};this.lowerMetrics={Left:{quality:0},Right:{quality:0},yaw:0,turn:0,quality:0};this.previousYaw=null;this.turn=0;
    this.headNeutral=Q();this.headNeutralValid=false;this.headMetrics={quality:0,method:'—',yaw:0,pitch:0,roll:0};
    this.byBone=new Map(Object.entries(map).filter(([,b])=>b).map(([r,b])=>[b,r]));
    this.axes=new Map();for(const [role,b] of Object.entries(map)){if(!b)continue;const r=this.rest.get(b);let child=map[primary[role]];
@@ -62,7 +74,7 @@ export class Rig{
    this.resetTracking();this.reset();
  }
  reset(){for(const b of this.bones){const r=this.rest.get(b);b.quaternion.copy(r.q);b.position.copy(r.p);}this.root.updateMatrixWorld(true);}
- resetTracking(keepPose=false){this.filtered=null;this.velocity=null;this.valid=null;this.last=keepPose?this.snapshot():null;this.reacquire=keepPose ? .25 : 0;this.previousYaw=null;}
+ resetTracking(keepPose=false){this.filtered=null;this.velocity=null;this.valid=null;this.last=keepPose?this.snapshot():null;this.reacquire=keepPose ? .25 : 0;this.previousYaw=null;this.jointHeld.clear();this.bodyOrientation=null;this.bodyUp=null;}
  calibrate(world){
    const m=this.map;if(!m.LeftUpLeg||!m.RightUpLeg)throw Error('Hüftknochen fehlen.');
    const p=world.map(a=>v(a.x,-a.y,-a.z));const measured=p[23].clone().sub(p[24]),shoulders=p[11].clone().sub(p[12]);
@@ -82,9 +94,9 @@ export class Rig{
        if(foot)this.footNeutral[side]=pelvis.clone().invert().multiply(foot);
      }
    }
-   this.turn=0;this.resetTracking(true);
+   this.turn=0;this.segmentLengths=Array(segments.length).fill(null);constrainConfidence(corrected,world.map(x=>Math.min(x.visibility??1,x.presence??1)),this.segmentLengths,.55);this.resetTracking(true);
  }
-  targets(world,landmarks,smoothing,dt,threshold){const points=world.map(a=>v(a.x,-a.y,-a.z).applyQuaternion(this.yaw));const conf=landmarks.map(a=>T.MathUtils.clamp(Math.min(a.visibility??1,a.presence??1),0,1));
+  targets(world,landmarks,smoothing,dt,threshold){const points=world.map(a=>v(a.x,-a.y,-a.z).applyQuaternion(this.yaw));const checked=constrainConfidence(points,landmarks.map(a=>T.MathUtils.clamp(Math.min(a.visibility??1,a.presence??1),0,1)),this.segmentLengths,threshold);const conf=checked.confidence;this.rejectedLandmarks=checked.rejected;
  if(!this.filtered){this.filtered=points.map(p=>p.clone());this.velocity=points.map(()=>v());this.valid=conf.map(c=>c>=threshold);}
  for(let i=0;i<points.length;i++){
    const limit=this.valid[i]?Math.max(.25,threshold-.12):threshold;
@@ -105,7 +117,18 @@ export class Rig{
    dt=T.MathUtils.clamp(dt,1/120,.20);const {out:t,c,p,conf}=this.targets(world,landmarks,smoothing,dt,threshold);
    const previous=this.last||this.bones.map(b=>this.rest.get(b).q.toArray());
    this.apply(previous);const metrics={solved:0,held:0,mapped:0};const hipRight=t.LeftUpLeg.clone().sub(t.RightUpLeg),chestRight=t.LeftArm.clone().sub(t.RightArm),bodyUp=t.Spine2.clone().sub(t.Hips);
-   const hipsFrame=basis(hipRight,bodyUp),chestFrame=basis(chestRight,bodyUp);
+   const hipsQ=Math.min(conf[23],conf[24]),chestQ=Math.min(conf[11],conf[12]),coreLimit=Math.max(.35,threshold-.08);
+   if(hipsQ>=coreLimit&&chestQ>=coreLimit&&bodyUp.lengthSq()>.002)this.bodyUp=bodyUp.clone().normalize();
+   const stableUp=this.bodyUp||bodyUp;
+   let hipsFrame=hipsQ>=coreLimit?basis(hipRight,stableUp):null,chestFrame=chestQ>=coreLimit?basis(chestRight,stableUp):null;
+   // Preserve the measured torso twist if only one torso pair remains visible.
+   if(hipsFrame&&chestFrame)this.bodyOrientation={hip:hipsFrame.clone(),chest:chestFrame.clone()};
+   else if(this.bodyOrientation){
+     const old=this.bodyOrientation;
+     if(hipsFrame&&!chestFrame)chestFrame=hipsFrame.clone().multiply(old.hip.clone().invert().multiply(old.chest));
+     else if(chestFrame&&!hipsFrame)hipsFrame=chestFrame.clone().multiply(old.chest.clone().invert().multiply(old.hip));
+   }
+   metrics.partialTorso=hipsQ<coreLimit||chestQ<coreLimit;metrics.rejected=this.rejectedLandmarks||0;
    const leftHip=this.map.LeftUpLeg,rightHip=this.map.RightUpLeg,leftArm=this.map.LeftArm,rightArm=this.map.RightArm;
    const restRight=(a,b)=>a&&b?this.rest.get(a).wp.clone().sub(this.rest.get(b).wp):null;
    const restHipRight=restRight(leftHip,rightHip),restChestRight=restRight(leftArm,rightArm);
@@ -115,10 +138,10 @@ export class Rig{
    const deltaChest=chestFrame&&restChest?chestFrame.clone().multiply(restChest.clone().invert()):null;
    const lower={};
    const hipQuality=Math.min(conf[23],conf[24]),chestQuality=Math.min(conf[11],conf[12]),limit=Math.max(.35,threshold-.08);
-   if(deltaHip&&hipQuality>=limit&&chestQuality>=limit){
+   if(deltaHip&&Math.max(hipQuality,chestQuality)>=limit){
      const fwd=v(0,0,1).applyQuaternion(deltaHip),yaw=Math.atan2(fwd.x,fwd.z);
      if(this.previousYaw!==null)this.turn+=Math.atan2(Math.sin(yaw-this.previousYaw),Math.cos(yaw-this.previousYaw));
-     this.previousYaw=yaw;this.lowerMetrics.yaw=T.MathUtils.radToDeg(yaw);this.lowerMetrics.turn=T.MathUtils.radToDeg(this.turn);this.lowerMetrics.quality=Math.min(hipQuality,chestQuality);
+     this.previousYaw=yaw;this.lowerMetrics.yaw=T.MathUtils.radToDeg(yaw);this.lowerMetrics.turn=T.MathUtils.radToDeg(this.turn);this.lowerMetrics.quality=Math.max(hipQuality,chestQuality)*(metrics.partialTorso?.7:1);
    }else this.lowerMetrics.quality=0;
    for(const [side,i] of [['Left',0],['Right',1]]){
      const h=p[23+i],k=p[25+i],a=p[27+i],heel=p[29+i],toe=p[31+i],fq=Math.min(conf[27+i],conf[29+i],conf[31+i]),lq=Math.min(conf[23+i],conf[25+i],conf[27+i]);
@@ -169,7 +192,7 @@ export class Rig{
      if(deltaHip&&deltaChest&&['Hips','Spine','Spine1','Spine2'].includes(role)){
        const amount={Hips:0,Spine:.30,Spine1:.65,Spine2:1}[role];
        desired=pq.clone().invert().multiply(deltaHip.clone().slerp(deltaChest,amount)).multiply(r.wq);
-       quality=Math.min(...core.map(i=>conf[i]));
+       quality=metrics.partialTorso?Math.max(hipsQ,chestQ)*.85:Math.min(hipsQ,chestQ);
      }
      const side=role.startsWith('Left')?'Left':role.startsWith('Right')?'Right':null,leg=side?lower[side]:null;
      if(leg&&/Foot$/.test(role)&&leg.footWorld){desired=pq.clone().invert().multiply(leg.footWorld);quality=leg.fq;}
@@ -218,9 +241,10 @@ export class Rig{
      if(desired&&quality>=Math.max(.25,threshold-.08)){
        const angle=old.angleTo(desired.normalize()),speed=angle/dt,cutoff=2.2+(1-smoothing)*12+Math.min(18,speed*1.1);
        const gain=(1-Math.exp(-dt*cutoff*2*Math.PI))*(.5+.5*quality);
-       const maxStep=(this.reacquire>0?5:18)*dt;
+       const held=this.jointHeld.get(b)||0, recovering=held>0?Math.max(0,held-dt):0;this.jointHeld.set(b,recovering);
+       const maxStep=(this.reacquire>0||recovering>0?7:22)*dt;
        b.quaternion.copy(old.slerp(desired,Math.min(1,gain,maxStep/Math.max(angle,1e-6)))).normalize();metrics.solved++;
-     }else{b.quaternion.copy(old);metrics.held++;}
+     }else{b.quaternion.copy(old);this.jointHeld.set(b,.18);metrics.held++;}
      b.updateWorldMatrix(false,false);
    }
    this.root.updateMatrixWorld(true);

@@ -81,3 +81,6 @@ On-demand Einzelbildglättung mit begrenztem Cache für lange Clips, Sicherung b
 
 ## Alpha 2.3 — Full Body Rotation
 Fußorientierung aus Knöchel, Ferse und Fußspitze (3D), neutrale Kalibrierung pro Fuß, Kniebeuge- und Beinrotationshilfe aus der Beugeebene, Hüftrotation und kumulierter Drehwinkel, Qualitätsanzeigen je Fuß/Knie. Die eigentliche Fußpose verwendet Quaternionen und bleibt bei nicht sichtbaren Punkten abhängig von der vorhandenen Konfidenzlogik. Einzelne Zehen werden nicht gemessen; kein Floor-IK, kein Root-Motion-Tracking. Bei Rückenansicht oder verdeckten Beinen kann die monokulare KI Tracking verlieren. Synthetische Tests, echter Webcam-Test offen.
+
+## Alpha 2.4 — Motion Stability
+Robuste gelernte Segmentlängen für die Erkennung von unsicheren Landmark-Ausreißern, unabhängige Hüft-/Schulterpaar-Prüfung, Erhaltung des zuletzt gemessenen Rumpftwists bei kurzzeitiger Verdeckung eines Paars, schnellere sichere Gelenkbewegung mit sanftem Wiedereinstieg nach Verdeckung. Diagnose zeigt Teiltracking, gefilterte Ausreißer und gehaltene Gelenke. Keine zusätzliche Kamera, kein Foot-IK; physischer Test offen.

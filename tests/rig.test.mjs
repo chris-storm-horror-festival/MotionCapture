@@ -79,3 +79,9 @@ const kneePose=basePose.map(a=>({...a}));kneePose[25].z=-.25;settleLower(kneePos
 settleLower(basePose);const hip0=lowerRig.map.Hips.getWorldQuaternion(new T.Quaternion());
 for(let step=1;step<=12;step++){const angle=step*Math.PI/6,turned=basePose.map(a=>{const b=new T.Vector3(a.x,-a.y,-a.z).applyAxisAngle(new T.Vector3(0,1,0),angle);return {...a,x:b.x,y:-b.y,z:-b.z}});settleLower(turned);if(step===3)assert(lowerRig.map.Hips.getWorldQuaternion(new T.Quaternion()).angleTo(hip0)>1.3,'90 degree hip turn');}
 assert(Math.abs(lowerRig.lowerMetrics.turn)>340,'continuous 360 degree turn');assert(lowerRig.map.Hips.getWorldQuaternion(new T.Quaternion()).angleTo(hip0)<.05,'full turn returns to start');console.log('PASS: foot yaw and neutral, knee bend, continuous full-body rotation.');
+
+import {constrainConfidence} from '../rig.js';
+const points=basePose.map(a=>new T.Vector3(a.x,-a.y,-a.z)),lengths=Array(10).fill(null),confidence=Array(33).fill(1);
+constrainConfidence(points,confidence,lengths,.55);const distorted=points.map(a=>a.clone());distorted[15].add(new T.Vector3(2,0,0));const uncertain=confidence.slice();uncertain[15]=.65;const checked=constrainConfidence(distorted,uncertain,lengths,.55);assert.equal(checked.confidence[15],0);assert(checked.rejected>0);
+const partial=new Rig(kreiskickerRig());partial.calibrate(basePose);for(let i=0;i<50;i++)partial.pose(basePose,basePose,.55,.3,1/30);
+const obscured=basePose.map((a,i)=>({...a,visibility:[11,12].includes(i)?0:1}));for(let i=0;i<20;i++)partial.pose(obscured,obscured,.55,.3,1/30);assert(partial.metrics.partialTorso);assert(partial.metrics.solved>0);assert(partial.snapshot().every(q=>q.every(Number.isFinite)));console.log('PASS: limb outlier rejection and partial torso recovery.');
