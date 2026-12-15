@@ -78,3 +78,6 @@ Automatisches Speichern eines Takes in der Sitzung beim Stoppen oder abgeschloss
 
 ### 2.2.1
 On-demand Einzelbildglättung mit begrenztem Cache für lange Clips, Sicherung beim Kamerastopp/Trackingfehler, vollständige Undo-Metadaten, kompatible Rig-Clips gemeinsam exportieren, expliziter Exportfehler statt stiller Kürzung bei über 36.000 Frames. Exporttest prüft mehrere echte GLB-Animationen.
+
+## Alpha 2.3 — Full Body Rotation
+Fußorientierung aus Knöchel, Ferse und Fußspitze (3D), neutrale Kalibrierung pro Fuß, Kniebeuge- und Beinrotationshilfe aus der Beugeebene, Hüftrotation und kumulierter Drehwinkel, Qualitätsanzeigen je Fuß/Knie. Die eigentliche Fußpose verwendet Quaternionen und bleibt bei nicht sichtbaren Punkten abhängig von der vorhandenen Konfidenzlogik. Einzelne Zehen werden nicht gemessen; kein Floor-IK, kein Root-Motion-Tracking. Bei Rückenansicht oder verdeckten Beinen kann die monokulare KI Tracking verlieren. Synthetische Tests, echter Webcam-Test offen.

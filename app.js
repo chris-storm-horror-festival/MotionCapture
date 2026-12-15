@@ -5,7 +5,7 @@ import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
-import {referenceRig,kreiskickerRig,kreiskickerBones,Rig,roles,getBones,mixFrame,averageFrames,spec} from './rig.js?v=2.0';
+import {referenceRig,kreiskickerRig,kreiskickerBones,Rig,roles,getBones,mixFrame,averageFrames,spec} from './rig.js?v=2.3';
 const $=s=>document.getElementById(s),video=$('video'),canvas=$('overlay'),ctx=canvas.getContext('2d'),tl=$('timeline'),tc=tl.getContext('2d');
 const status=s=>{$('status').textContent=s;$('log').textContent=new Date().toLocaleTimeString()+' '+s+'\n'+$('log').textContent.slice(0,3500)};
 const click=(s,f)=>$(s).onclick=async()=>{try{await f()}catch(e){status(e.message||String(e));console.error(e)}};
@@ -122,6 +122,7 @@ change('videoFile',async e=>{guard();const f=e.target.files[0];if(!f)return;busy
 change('model',async()=>{guard();if(source){busy=true;try{await init();lastTime=-1;rig.resetTracking(true);resetCaptureState()}finally{busy=false}}});
 function overlay(l){if(!video.videoWidth)return;if(canvas.width!==video.videoWidth||canvas.height!==video.videoHeight){canvas.width=video.videoWidth;canvas.height=video.videoHeight}ctx.clearRect(0,0,canvas.width,canvas.height);if(!l)return;const w=canvas.width,h=canvas.height,min=Number($('conf').value);ctx.lineWidth=Math.max(2,w/340);for(const {start,end} of vision.PoseLandmarker.POSE_CONNECTIONS){const a=l[start],b=l[end];if(Math.min(a.visibility??1,b.visibility??1)<min)continue;ctx.strokeStyle='#75ffb5';ctx.beginPath();ctx.moveTo(a.x*w,a.y*h);ctx.lineTo(b.x*w,b.y*h);ctx.stroke();}for(const p of l){if((p.visibility??1)<min)continue;ctx.fillStyle='#e7fff0';ctx.beginPath();ctx.arc(p.x*w,p.y*h,Math.max(2,w/270),0,Math.PI*2);ctx.fill()}}
 function captureDiagnostics(l,rigStats){
+ const lm=rigStats?rig.lowerMetrics:null;for(const side of ['Left','Right']){const f=lm?.[side];$('foot'+side).textContent=f&&f.quality>0?Math.round(f.quality*100)+'%':'HOLD';$('knee'+side).textContent=f?.knee!=null?Math.round(f.knee)+'°':'—';}$('bodyRotation').textContent=lm?.quality>0?Math.round(lm.yaw)+'° / '+Math.round(lm.turn)+'°':'— / —';
  const hm=rigStats?rig.headMetrics:null;$('headQuality').textContent=hm&&hm.quality>0?Math.round(hm.quality*100)+'% • '+hm.method:'HOLD / —';
  $('headAngles').textContent=hm&&hm.quality>0?[hm.yaw,hm.pitch,hm.roll].map(x=>Math.round(x)+'°').join(' / '):'— / — / —';
  const confidence=i=>l?Math.min(l[i]?.visibility??0,l[i]?.presence??1):0;

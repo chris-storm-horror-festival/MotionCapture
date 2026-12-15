@@ -65,3 +65,17 @@ settle(hidden);
 assert(hrig.map.Head.quaternion.angleTo(heldHead)<.0001,'occlusion hold');
 assert.equal(hrig.headMetrics.quality,0);
 console.log('PASS: original rig head yaw, pitch, roll, neutral return, torso isolation and occlusion hold.');
+
+import {footOrientation} from '../rig.js';
+const lowerRig=new Rig(kreiskickerRig()),basePose=neutral.map(a=>({...a}));
+lowerRig.calibrate(basePose);
+function settleLower(sample){for(let i=0;i<80;i++)lowerRig.pose(sample,sample,.55,.3,1/30);}
+settleLower(basePose);const footRest=lowerRig.map.LeftFoot.getWorldQuaternion(new T.Quaternion());
+const ankle=new T.Vector3(basePose[27].x,-basePose[27].y,-basePose[27].z);
+const footTurn=basePose.map(a=>({...a}));for(const i of [29,31]){const a=basePose[i],b=new T.Vector3(a.x,-a.y,-a.z).sub(ankle).applyAxisAngle(new T.Vector3(0,1,0),.55).add(ankle);footTurn[i]={...a,x:b.x,y:-b.y,z:-b.z};}
+settleLower(footTurn);assert(lowerRig.map.LeftFoot.getWorldQuaternion(new T.Quaternion()).angleTo(footRest)>.35,'foot yaw');assert(lowerRig.lowerMetrics.Left.quality>.5);
+settleLower(basePose);assert(lowerRig.map.LeftFoot.getWorldQuaternion(new T.Quaternion()).angleTo(footRest)<.04,'foot neutral');
+const kneePose=basePose.map(a=>({...a}));kneePose[25].z=-.25;settleLower(kneePose);assert(lowerRig.lowerMetrics.Left.knee>30,'knee bend');
+settleLower(basePose);const hip0=lowerRig.map.Hips.getWorldQuaternion(new T.Quaternion());
+for(let step=1;step<=12;step++){const angle=step*Math.PI/6,turned=basePose.map(a=>{const b=new T.Vector3(a.x,-a.y,-a.z).applyAxisAngle(new T.Vector3(0,1,0),angle);return {...a,x:b.x,y:-b.y,z:-b.z}});settleLower(turned);if(step===3)assert(lowerRig.map.Hips.getWorldQuaternion(new T.Quaternion()).angleTo(hip0)>1.3,'90 degree hip turn');}
+assert(Math.abs(lowerRig.lowerMetrics.turn)>340,'continuous 360 degree turn');assert(lowerRig.map.Hips.getWorldQuaternion(new T.Quaternion()).angleTo(hip0)<.05,'full turn returns to start');console.log('PASS: foot yaw and neutral, knee bend, continuous full-body rotation.');
