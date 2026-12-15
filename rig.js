@@ -12,17 +12,112 @@ const primary={Hips:'Spine',Spine:'Spine1',Spine1:'Spine2',Spine2:'Neck',Neck:'H
 for(const s of ['Left','Right'])for(const [a,b] of [['Shoulder','Arm'],['Arm','ForeArm'],['ForeArm','Hand'],['Hand','HandEnd'],['UpLeg','Leg'],['Leg','Foot'],['Foot','ToeBase'],['ToeBase','Toe_End']])primary[s+a]=s+b;
 const core=[11,12,23,24];
 export class Rig{
- constructor(root,map=autoMap(root)){this.root=root;this.bones=getBones(root);this.map=map;this.rest=new Map();this.yaw=Q();this.filtered=null;this.last=null;root.updateMatrixWorld(true);for(const b of this.bones)this.rest.set(b,{q:b.quaternion.clone(),p:b.position.clone(),wq:b.getWorldQuaternion(Q()),wp:b.getWorldPosition(v())});this.byBone=new Map(Object.entries(map).filter(([,b])=>b).map(([r,b])=>[b,r]));this.reset();}
+ constructor(root,map=autoMap(root)){
+   this.root=root;this.bones=getBones(root);this.map=map;this.rest=new Map();this.yaw=Q();
+   root.updateMatrixWorld(true);
+   for(const b of this.bones)this.rest.set(b,{q:b.quaternion.clone(),p:b.position.clone(),wq:b.getWorldQuaternion(Q()),wp:b.getWorldPosition(v())});
+   this.byBone=new Map(Object.entries(map).filter(([,b])=>b).map(([r,b])=>[b,r]));
+   this.axes=new Map();for(const [role,b] of Object.entries(map)){if(!b)continue;const r=this.rest.get(b);let child=map[primary[role]];
+     // Many exported Mixamo rigs omit terminal bones; infer directions from finger children or the preceding segment.
+     if(!child&&role.endsWith('Hand'))child=b.children.find(x=>x.isBone&&/index|middle/i.test(x.name));
+     let axis=child?this.rest.get(child)?.wp.clone().sub(r.wp):null;
+     if(!axis||axis.lengthSq()<1e-10){const prev=b.parent&&this.rest.get(b.parent);if(prev&&(/Hand$|Head$|ToeBase$/.test(role)))axis=r.wp.clone().sub(prev.wp);}
+     if(axis&&axis.lengthSq()>1e-10)this.axes.set(role,axis.normalize().applyQuaternion(r.wq.clone().invert()));
+   }
+   this.resetTracking();this.reset();
+ }
  reset(){for(const b of this.bones){const r=this.rest.get(b);b.quaternion.copy(r.q);b.position.copy(r.p);}this.root.updateMatrixWorld(true);}
- resetTracking(){this.filtered=null;this.last=null;}
- calibrate(world){const m=this.map;if(!m.LeftUpLeg||!m.RightUpLeg)throw Error('Hüftknochen fehlen.');const p=world.map(a=>v(a.x,-a.y,-a.z));const measured=p[23].clone().sub(p[24]);measured.y=0;const rest=this.rest.get(m.LeftUpLeg).wp.clone().sub(this.rest.get(m.RightUpLeg).wp);rest.y=0;if(measured.lengthSq()<.002||rest.lengthSq()<.0001)throw Error('Für Kalibrierung frontal und aufrecht stehen.');this.yaw.setFromUnitVectors(measured.normalize(),rest.normalize());this.resetTracking();}
- targets(world,landmarks,smoothing){const points=world.map(a=>v(a.x,-a.y,-a.z).applyQuaternion(this.yaw));const conf=landmarks.map(a=>Math.min(a.visibility??1,a.presence??1));if(!this.filtered)this.filtered=points.map(p=>p.clone());for(let i=0;i<points.length;i++){if(conf[i]<.25)continue;const distance=this.filtered[i].distanceTo(points[i]);const gain=T.MathUtils.clamp((1-smoothing)+distance*1.6,.12,1)*(.35+.65*conf[i]);this.filtered[i].lerp(points[i],gain);}const p=this.filtered,hip=mid(p[23],p[24]),chest=mid(p[11],p[12]),head=mid(p[7],p[8]),up=chest.clone().sub(hip),out={},c={};function put(n,a,ids){out[n]=a;c[n]=Math.min(...ids.map(i=>conf[i]));}put('Hips',hip,[23,24]);for(const [n,t] of [['Spine',.30],['Spine1',.60],['Spine2',.90]])put(n,hip.clone().addScaledVector(up,t),core);put('Neck',chest.clone().lerp(head,.40),[11,12,7,8]);put('Head',head,[7,8]);put('HeadTop_End',head.clone().add(head.clone().sub(chest).normalize().multiplyScalar(.15)),[7,8,11,12]);const ids={Left:[11,13,15,19,23,25,27,31,29],Right:[12,14,16,20,24,26,28,32,30]};for(const [s,i] of Object.entries(ids)){const [sh,el,wr,fi,h,k,a,t,heel]=i.map(x=>p[x]);for(const [r,x,ix] of [['Shoulder',chest.clone().lerp(sh,.45),[11,12]],['Arm',sh,[i[0]]],['ForeArm',el,[i[1]]],['Hand',wr,[i[2]]],['HandEnd',fi,[i[3]]],['UpLeg',h,[i[4]]],['Leg',k,[i[5]]],['Foot',a,[i[6]]],['ToeBase',t,[i[7],i[8]]],['Toe_End',t.clone().add(t.clone().sub(heel).normalize().multiplyScalar(.08)),[i[7],i[8]]]])put(s+r,x,ix);}
- return {out,c};}
- pose(world,landmarks,threshold=.55,smoothing=.55){const {out:t,c}=this.targets(world,landmarks,smoothing);const previous=this.last||this.bones.map(b=>this.rest.get(b).q.toArray());this.reset();for(let i=0;i<this.bones.length;i++){const b=this.bones[i],role=this.byBone.get(b),r=this.rest.get(b),next=primary[role],child=this.map[next];if(!role)continue;let desired=null;const pq=b.parent?.getWorldQuaternion(Q())||Q(),old=Q().fromArray(previous[i]);let quality=Math.min(c[role]??0,c[next]??0);if(role==='Hips'||role==='Spine2'){const left=role==='Hips'?'LeftUpLeg':'LeftArm',right=role==='Hips'?'RightUpLeg':'RightArm',a=this.map[left],z=this.map[right],top=this.map[role==='Hips'?'Spine2':'Neck'];if(a&&z&&top){const rb=basis(this.rest.get(a).wp.clone().sub(this.rest.get(z).wp),this.rest.get(top).wp.clone().sub(r.wp)),tb=basis(t[left].clone().sub(t[right]),t[role==='Hips'?'Spine2':'Neck'].clone().sub(t[role]));quality=Math.min(c[left],c[right],c[role],c[role==='Hips'?'Spine2':'Neck']);if(rb&&tb)desired=pq.clone().invert().multiply(tb).multiply(rb.invert()).multiply(r.wq);}}
- if(!desired&&child&&t[next]&&t[role]){const a=this.rest.get(child).wp.clone().sub(r.wp),d=t[next].clone().sub(t[role]);if(a.lengthSq()>1e-8&&d.lengthSq()>1e-7){const inherited=pq.clone().multiply(r.q),axis=a.applyQuaternion(r.wq.clone().invert()).applyQuaternion(inherited).normalize();desired=pq.clone().invert().multiply(Q().setFromUnitVectors(axis,d.normalize()).multiply(inherited));}}
- if(desired&&quality>=threshold*.75){const gain=T.MathUtils.clamp((1-smoothing)*1.6+.15,.15,1)*T.MathUtils.clamp((quality-threshold*.65)/(.95-threshold*.65),.15,1);const angle=old.angleTo(desired);b.quaternion.copy(old.slerp(desired.normalize(),Math.min(1,gain,angle>1.3?.5:1)));}else b.quaternion.copy(old);b.updateMatrixWorld(true);}
- this.last=this.snapshot();return this.last;}
- snapshot(){return this.bones.map(b=>b.quaternion.toArray());}apply(q){this.bones.forEach((b,i)=>{if(q[i])b.quaternion.fromArray(q[i]).normalize()});this.root.updateMatrixWorld(true);}names(){return this.bones.map(b=>b.name);}
+ resetTracking(keepPose=false){this.filtered=null;this.velocity=null;this.valid=null;this.last=keepPose?this.snapshot():null;this.reacquire=keepPose?.25:0;}
+ calibrate(world){
+   const m=this.map;if(!m.LeftUpLeg||!m.RightUpLeg)throw Error('Hüftknochen fehlen.');
+   const p=world.map(a=>v(a.x,-a.y,-a.z));const measured=p[23].clone().sub(p[24]),shoulders=p[11].clone().sub(p[12]);
+   measured.y=0;shoulders.y=0;
+   const rest=this.rest.get(m.LeftUpLeg).wp.clone().sub(this.rest.get(m.RightUpLeg).wp);rest.y=0;
+   if(measured.lengthSq()<.002||shoulders.lengthSq()<.002||rest.lengthSq()<.0001)throw Error('Für Kalibrierung frontal und aufrecht stehen.');
+   measured.normalize();shoulders.normalize();if(measured.dot(shoulders)<.65)throw Error('Schultern und Hüfte frontal ausrichten.');
+   measured.add(shoulders).normalize();this.yaw.setFromUnitVectors(measured,rest.normalize());this.resetTracking(true);
+ }
+  targets(world,landmarks,smoothing,dt,threshold){const points=world.map(a=>v(a.x,-a.y,-a.z).applyQuaternion(this.yaw));const conf=landmarks.map(a=>T.MathUtils.clamp(Math.min(a.visibility??1,a.presence??1),0,1));
+ if(!this.filtered){this.filtered=points.map(p=>p.clone());this.velocity=points.map(()=>v());this.valid=conf.map(c=>c>=threshold);}
+ for(let i=0;i<points.length;i++){
+   const limit=this.valid[i]?Math.max(.25,threshold-.12):threshold;
+   if(conf[i]<limit){this.valid[i]=false;this.velocity[i].multiplyScalar(.5);continue;}
+   const p=this.filtered[i], delta=points[i].clone().sub(p), speed=delta.length()/dt;
+   // Adaptive low-pass: faster motion raises bandwidth; low confidence reduces it.
+   this.velocity[i].lerp(delta.clone().multiplyScalar(1/dt),1-Math.exp(-dt*12));
+   const base=1.2+Math.pow(1-smoothing,2)*16, cutoff=base+Math.min(24,this.velocity[i].length()*2.2);
+   const alpha=(1-Math.exp(-2*Math.PI*cutoff*dt))*(.45+.55*conf[i]);
+   // Reject isolated, implausibly large jumps, but allow recovery after occlusion.
+   if(this.valid[i]&&speed>18&&conf[i]<.85){conf[i]*=.5;continue;}
+   p.addScaledVector(delta,this.valid[i]?alpha:Math.min(.8,alpha+.2));this.valid[i]=true;
+ }
+ const p=this.filtered,hip=mid(p[23],p[24]),chest=mid(p[11],p[12]),head=mid(p[7],p[8]),up=chest.clone().sub(hip),out={},c={};function put(n,a,ids){out[n]=a;c[n]=Math.min(...ids.map(i=>conf[i]));}put('Hips',hip,[23,24]);for(const [n,t] of [['Spine',.30],['Spine1',.60],['Spine2',.90]])put(n,hip.clone().addScaledVector(up,t),core);put('Neck',chest.clone().lerp(head,.40),[11,12,7,8]);put('Head',head,[7,8]);put('HeadTop_End',head.clone().add(head.clone().sub(chest).normalize().multiplyScalar(.15)),[7,8,11,12]);const ids={Left:[11,13,15,19,23,25,27,31,29],Right:[12,14,16,20,24,26,28,32,30]};for(const [s,i] of Object.entries(ids)){const [sh,el,wr,fi,h,k,a,t,heel]=i.map(x=>p[x]);const pinky=s==='Left'?17:18;const palm=mid(fi,p[pinky]);for(const [r,x,ix] of [['Shoulder',chest.clone().lerp(sh,.45),[11,12]],['Arm',sh,[i[0]]],['ForeArm',el,[i[1]]],['Hand',wr,[i[2]]],['HandEnd',palm,[i[3],pinky]],['UpLeg',h,[i[4]]],['Leg',k,[i[5]]],['Foot',a,[i[6]]],['ToeBase',t,[i[7],i[8]]],['Toe_End',t.clone().add(t.clone().sub(heel).normalize().multiplyScalar(.08)),[i[7],i[8]]]])put(s+r,x,ix);}
+ return {out,c,p,conf};}
+
+ pose(world,landmarks,threshold=.55,smoothing=.55,dt=1/30){
+   dt=T.MathUtils.clamp(dt,1/120,.20);const {out:t,c,p,conf}=this.targets(world,landmarks,smoothing,dt,threshold);
+   const previous=this.last||this.bones.map(b=>this.rest.get(b).q.toArray());
+   this.reset();const metrics={solved:0,held:0,mapped:0};const hipRight=t.LeftUpLeg.clone().sub(t.RightUpLeg),chestRight=t.LeftArm.clone().sub(t.RightArm),bodyUp=t.Spine2.clone().sub(t.Hips);
+   const hipsFrame=basis(hipRight,bodyUp),chestFrame=basis(chestRight,bodyUp);
+   const leftHip=this.map.LeftUpLeg,rightHip=this.map.RightUpLeg,leftArm=this.map.LeftArm,rightArm=this.map.RightArm;
+   const restRight=(a,b)=>a&&b?this.rest.get(a).wp.clone().sub(this.rest.get(b).wp):null;
+   const restHipRight=restRight(leftHip,rightHip),restChestRight=restRight(leftArm,rightArm);
+   const restUp=this.map.Hips&&this.map.Spine2?this.rest.get(this.map.Spine2).wp.clone().sub(this.rest.get(this.map.Hips).wp):null;
+   const restHips=restHipRight&&restUp?basis(restHipRight,restUp):null,restChest=restChestRight&&restUp?basis(restChestRight,restUp):null;
+   const deltaHip=hipsFrame&&restHips?hipsFrame.clone().multiply(restHips.clone().invert()):null;
+   const deltaChest=chestFrame&&restChest?chestFrame.clone().multiply(restChest.clone().invert()):null;
+   for(let i=0;i<this.bones.length;i++){
+     const b=this.bones[i],role=this.byBone.get(b),r=this.rest.get(b),next=primary[role],axis=this.axes.get(role);
+     if(!role||!next)continue;metrics.mapped++;
+     const pq=b.parent?.getWorldQuaternion(Q())||Q(),old=Q().fromArray(previous[i]);
+     let desired=null,quality=Math.min(c[role]??0,c[next]??0);
+     if(deltaHip&&deltaChest&&['Hips','Spine','Spine1','Spine2'].includes(role)){
+       const amount={Hips:0,Spine:.30,Spine1:.65,Spine2:1}[role];
+       desired=pq.clone().invert().multiply(deltaHip.clone().slerp(deltaChest,amount)).multiply(r.wq);
+       quality=Math.min(...core.map(i=>conf[i]));
+     }
+     if(!desired&&axis&&t[next]&&t[role]){
+       const d=t[next].clone().sub(t[role]);if(d.lengthSq()>1e-7){
+         d.normalize();
+         // Start from the preceding local pose, rather than a rest-axis flip every frame.
+         const inherited=pq.clone().multiply(old),current=axis.clone().applyQuaternion(inherited).normalize();
+         const aligned=Q().setFromUnitVectors(current,d).multiply(inherited);
+         // Anchor unconstrained twist softly to the rest orientation to avoid accumulated roll drift.
+         const neutral=pq.clone().multiply(r.q),neutralDir=axis.clone().applyQuaternion(neutral).normalize();
+         const stable=Q().setFromUnitVectors(neutralDir,d).multiply(neutral);
+         aligned.slerp(stable,1-Math.exp(-dt*1.5));
+         // Measured palm/foot planes constrain axial roll where the landmarks are reliable.
+         const isLeft=role.startsWith('Left'),side=isLeft?0:1;
+         let across=null,restAcross=null,rollQuality=0;
+         if(/Hand$/.test(role)){
+           const ii=19+side,pi=17+side;across=p[ii].clone().sub(p[pi]);rollQuality=Math.min(conf[ii],conf[pi],quality);
+           // Use the rest finger spread if present, otherwise don't invent wrist roll.
+           const index=b.children.find(x=>x.isBone&&/index/i.test(x.name)),pinky=b.children.find(x=>x.isBone&&/pinky|little/i.test(x.name));
+           if(index&&pinky&&this.rest.has(index)&&this.rest.has(pinky))restAcross=this.rest.get(index).wp.clone().sub(this.rest.get(pinky).wp).applyQuaternion(r.wq.clone().invert());
+         }else if(/Foot$/.test(role)){
+           const heel=p[29+side],ankle=p[27+side];across=ankle.clone().sub(heel);rollQuality=Math.min(conf[29+side],conf[27+side],quality);
+           if(restUp)restAcross=restUp.clone().applyQuaternion(r.wq.clone().invert());
+         }
+         if(across&&restAcross&&rollQuality>=threshold){
+           const from=restAcross.applyQuaternion(aligned);from.addScaledVector(d,-from.dot(d));across.addScaledVector(d,-across.dot(d));
+           if(from.lengthSq()>1e-6&&across.lengthSq()>1e-6){from.normalize();across.normalize();const angle=Math.atan2(d.dot(from.clone().cross(across)),T.MathUtils.clamp(from.dot(across),-1,1));aligned.premultiply(Q().setFromAxisAngle(d,T.MathUtils.clamp(angle,-1.2,1.2)*.65));}
+         }
+         desired=pq.clone().invert().multiply(aligned);
+       }
+     }
+     if(desired&&quality>=Math.max(.25,threshold-.08)){
+       const angle=old.angleTo(desired.normalize()),speed=angle/dt,cutoff=2.2+(1-smoothing)*12+Math.min(18,speed*1.1);
+       const gain=(1-Math.exp(-dt*cutoff*2*Math.PI))*(.5+.5*quality);
+       const maxStep=(this.reacquire>0?5:18)*dt;
+       b.quaternion.copy(old.slerp(desired,Math.min(1,gain,maxStep/Math.max(angle,1e-6)))).normalize();metrics.solved++;
+     }else{b.quaternion.copy(old);metrics.held++;}
+     b.updateMatrixWorld(true);
+   }
+   this.reacquire=Math.max(0,this.reacquire-dt);this.metrics=metrics;this.last=this.snapshot();return this.last;
+ }
+ snapshot(){return this.bones.map(b=>b.quaternion.toArray());}
+ apply(q){this.bones.forEach((b,i)=>{if(q[i])b.quaternion.fromArray(q[i]).normalize()});this.root.updateMatrixWorld(true);}
+ names(){return this.bones.map(b=>b.name);}
 }
 export function mixFrame(a,b,t){return a.map((q,i)=>Q().fromArray(q).slerp(Q().fromArray(b[i]),t).toArray());}
 export function averageFrames(frames,window){const half=Math.floor(window/2);return frames.map((f,i)=>{let q=frames[Math.max(0,i-half)].q,n=1;for(let j=Math.max(0,i-half)+1;j<=Math.min(frames.length-1,i+half);j++)q=mixFrame(q,frames[j].q,1/++n);return {...f,q};});}
