@@ -161,6 +161,24 @@ export function measuredLegTarget(h,k,a,avatarHip,upper,lower){
  const reach=Math.sqrt(Math.max(.00001,upper*upper+lower*lower+2*upper*lower*cosine));
  return avatarHip.clone().add(direction.normalize().multiplyScalar(reach));
 }
+// Final-pose filter: includes IK and wrist corrections, which otherwise bypass the joint filter.
+export function filterRotation(previous,target,state,dt,strength=.65){
+ const s=T.MathUtils.clamp(strength,0,1),step=T.MathUtils.clamp(dt,1/120,.2);
+ const q=target.clone().normalize(),old=previous.clone().normalize();
+ if(s===0){state.target=q;state.speed=0;return q;}
+ const change=state.target?state.target.angleTo(q):0;
+ const speed=change/step;
+ state.speed=(state.speed||0)*Math.exp(-step*12)+speed*(1-Math.exp(-step*12));
+ state.target=q.clone();
+ const error=old.angleTo(q);
+ // A small angular deadband removes stationary jitter, while accumulated intentional movement can escape it.
+ const dead=T.MathUtils.degToRad(.45+s*1.35);
+ if(error<dead&&state.speed<.65)return old;
+ const cutoff=1.5+(1-s)*4.5+Math.min(11,state.speed*.85+error*3);
+ const gain=1-Math.exp(-2*Math.PI*cutoff*step);
+ const maxSpeed=5+(1-s)*7+Math.min(10,state.speed*.75);
+ return old.slerp(q,Math.min(1,gain,maxSpeed*step/Math.max(error,1e-8))).normalize();
+}
 const primary={Hips:'Spine',Spine:'Spine1',Spine1:'Spine2',Spine2:'Neck',Neck:'Head',Head:'HeadTop_End'};
 for(const s of ['Left','Right'])for(const [a,b] of [['Shoulder','Arm'],['Arm','ForeArm'],['ForeArm','Hand'],['Hand','HandEnd'],['UpLeg','Leg'],['Leg','Foot'],['Foot','ToeBase'],['ToeBase','Toe_End']])primary[s+a]=s+b;
 const core=[11,12,23,24];
@@ -181,7 +199,7 @@ export class Rig{
    this.root=root;this.bones=getBones(root);this.map=map;this.rest=new Map();this.yaw=Q();
    root.updateMatrixWorld(true);
    for(const b of this.bones)this.rest.set(b,{q:b.quaternion.clone(),p:b.position.clone(),wq:b.getWorldQuaternion(Q()),wp:b.getWorldPosition(v())});
-   this.imageAspect=0;this.lowerImageWeight=.65;this.stanceStrength=.9;this.uprightStrength=.9;this.minStance=1.85;this.wristStrength=1;this.detailedHands={};this.palmRest={};this.detailedPalmRest={};this.wristMetrics={Left:0,Right:0};this.pitchBias=0;this.stanceMetrics={width:null,pitch:0};this.kneeNormals={};this.floorImage=null;this.floorScale=0;this.contact={Left:{},Right:{}};this.footLockStrength=0;this.segmentLengths=Array(segments.length).fill(null);this.jointHeld=new Map();this.bodyOrientation=null;this.bodyUp=null;this.footNeutral={};this.lowerMetrics={Left:{quality:0},Right:{quality:0},yaw:0,turn:0,quality:0};this.previousYaw=null;this.turn=0;
+   this.imageAspect=0;this.lowerImageWeight=.65;this.stanceStrength=.9;this.uprightStrength=.9;this.minStance=1.85;this.wristStrength=1;this.detailedHands={};this.palmRest={};this.detailedPalmRest={};this.wristMetrics={Left:0,Right:0};this.pitchBias=0;this.stanceMetrics={width:null,pitch:0};this.kneeNormals={};this.finalFilters=new Map();this.motionStrength=.65;this.standBlend=null;this.floorImage=null;this.floorScale=0;this.contact={Left:{},Right:{}};this.footLockStrength=0;this.segmentLengths=Array(segments.length).fill(null);this.jointHeld=new Map();this.bodyOrientation=null;this.bodyUp=null;this.footNeutral={};this.lowerMetrics={Left:{quality:0},Right:{quality:0},yaw:0,turn:0,quality:0};this.previousYaw=null;this.turn=0;
    this.headNeutral=Q();this.headNeutralValid=false;this.headMetrics={quality:0,method:'—',yaw:0,pitch:0,roll:0};
    this.byBone=new Map(Object.entries(map).filter(([,b])=>b).map(([r,b])=>[b,r]));
    this.axes=new Map();for(const [role,b] of Object.entries(map)){if(!b)continue;const r=this.rest.get(b);let child=map[primary[role]];
@@ -195,7 +213,7 @@ export class Rig{
    this.resetTracking();this.reset();
  }
  reset(){for(const b of this.bones){const r=this.rest.get(b);b.quaternion.copy(r.q);b.position.copy(r.p);}this.root.updateMatrixWorld(true);}
- resetTracking(keepPose=false){this.filtered=null;this.velocity=null;this.valid=null;this.last=keepPose?this.snapshot():null;this.reacquire=keepPose ? .25 : 0;this.previousYaw=null;this.jointHeld.clear();this.bodyOrientation=null;this.bodyUp=null;this.contact={Left:{},Right:{}};this.kneeNormals={};}
+ resetTracking(keepPose=false){this.filtered=null;this.velocity=null;this.valid=null;this.last=keepPose?this.snapshot():null;this.reacquire=keepPose ? .25 : 0;this.previousYaw=null;this.jointHeld.clear();this.bodyOrientation=null;this.bodyUp=null;this.contact={Left:{},Right:{}};this.kneeNormals={};this.finalFilters.clear();this.standBlend=null;}
  calibrate(world){
    const m=this.map;if(!m.LeftUpLeg||!m.RightUpLeg)throw Error('Hüftknochen fehlen.');
    const p=world.map(a=>v(a.x,-a.y,-a.z));const measured=p[23].clone().sub(p[24]),shoulders=p[11].clone().sub(p[12]);
@@ -225,12 +243,15 @@ export class Rig{
    if(!Number.isFinite(scale)||scale<.15||scale>1.1)return false;
    this.floorImage=ground;this.floorScale=scale;this.contact={Left:{},Right:{}};return true;
  }
- correctStance(p,conf,threshold,force=false){
+ correctStance(p,conf,threshold,force=false,dt=1/30){
    const strength=T.MathUtils.clamp(this.stanceStrength,0,1),left=this.map.LeftUpLeg,right=this.map.RightUpLeg;
    if(!strength||!left||!right||Math.min(conf[23],conf[24])<threshold)return;
    const sourceHip=mid(p[23],p[24]),avatarHip=mid(left.getWorldPosition(v()),right.getWorldPosition(v()));
    const lateral=left.getWorldPosition(v()).sub(right.getWorldPosition(v()));lateral.y=0;const hipWidth=lateral.length();if(hipWidth<.001)return;lateral.normalize();const forward=lateral.clone().cross(v(0,1,0)).normalize();
-   const stand=force?1:([23,24,25,26,27,28].every(i=>conf[i]>=threshold)?standingFactor(p[23],p[24],p[25],p[26],p[27],p[28]):0);this.stanceMetrics.standing=stand;
+   const measuredStand=force?1:([23,24,25,26,27,28].every(i=>conf[i]>=threshold)?standingFactor(p[23],p[24],p[25],p[26],p[27],p[28]):0);
+   // Release standing constraints quickly on a real step; engage more gradually.
+   this.standBlend=force||this.standBlend===null?measuredStand:T.MathUtils.lerp(this.standBlend,measuredStand,1-Math.exp(-dt*(measuredStand<this.standBlend?22:7)));
+   const stand=Math.min(this.standBlend,measuredStand+.12);this.stanceMetrics.standing=stand;
    const targetWidth=hipWidth*this.minStance;
    const aim=(bone,from,to)=>{
      if(from.lengthSq()<1e-10||to.lengthSq()<1e-10)return;
@@ -253,7 +274,7 @@ export class Rig{
      }
      if(target.distanceTo(a)<avatar*.008)continue;
      const observedPole=p[25+i].clone().sub(p[23+i]);const direction=p[27+i].clone().sub(p[23+i]).normalize();observedPole.addScaledVector(direction,-observedPole.dot(direction));
-     const pole=stand>.85||observedPole.lengthSq()<1e-6?forward:observedPole;
+     const pole=observedPole.lengthSq()<1e-6?forward:observedPole.normalize().lerp(forward,stand*stand).normalize();
      const sol=solveLegIK(h,k,a,target,pole);if(!sol)continue;
      aim(hip,k.clone().sub(h),sol.knee.clone().sub(h));
      const k2=knee.getWorldPosition(v());aim(knee,foot.getWorldPosition(v()).sub(k2),sol.ankle.clone().sub(k2));
@@ -455,7 +476,10 @@ export class Rig{
      b.updateWorldMatrix(false,false);
    }
    this.root.updateMatrixWorld(true);
-   this.correctStance(p,conf,Math.max(.45,threshold-.08));this.stabilizeFeet(landmarks,dt);this.root.updateMatrixWorld(true);
+   this.correctStance(p,conf,Math.max(.45,threshold-.08),false,dt);this.stabilizeFeet(landmarks,dt);
+   // Filter the actual exported rotations after all IK corrections, not just the input pose.
+   for(let i=0;i<this.bones.length;i++){const b=this.bones[i],role=this.byBone.get(b);if(!role)continue;const state=this.finalFilters.get(b)||{};const old=Q().fromArray(previous[i]);const strength=this.motionStrength*(/Hand$/.test(role)?1:.88);b.quaternion.copy(filterRotation(old,b.quaternion,state,dt,strength));this.finalFilters.set(b,state);}
+   this.root.updateMatrixWorld(true);
    this.reacquire=Math.max(0,this.reacquire-dt);this.metrics=metrics;this.last=this.snapshot();return this.last;
  }
  snapshot(){return this.bones.map(b=>b.quaternion.toArray());}

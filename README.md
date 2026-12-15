@@ -108,3 +108,6 @@ Korrigiert falsches Rotationsvorzeichen aus 2.8.1 (Test zuvor fehlgeschlagen). B
 
 ## Alpha 3.0 — separate Hand-KI und Kniebeuge-Retargeting
 MediaPipe HandLandmarker zusätzlich zum Körpermodell, 21 Punkte je Hand, getrennte 3D-Handflächenorientierung, räumliche Zuordnung über die Körper-Handgelenke (bis vier Hände), CPU-Fallback und Body-Fallback. Hand-KI optional, kann die Inferenz verlangsamen. Kniebeugewinkel wird über das Kosinusgesetz in eine zum Avatar passende Knöcheldistanz übertragen, IK-Kniepol aus gemessener Beugeebene statt aus vorheriger Rig-Pose. Mindeststandbreite nur bei fast gestreckten Beinen. Keine Einzel-Fingeranimation, kein Root-Motion; monokulare Tiefe und verdeckte Hände/Beine bleiben Grenzen. Physischer Test noch offen.
+
+## Alpha 3.1 — Motion Polish
+Adaptiver Quaternion-Filter nach dem gesamten Retargeting einschließlich Knie-IK, Handgelenk und Standkorrektur, mit kleinem Winkel-Totbereich, zeitbasierter Geschwindigkeitsbegrenzung und eigenem Regler (65%). Standkorrektur weich einblenden und beim Anheben rasch lösen. Kniepol kontinuierlich mischen statt hart umschalten. Live-Interpolation startet nach Abschluss der Inferenz statt vor ihr, mit weichem Übergang. Der finale Filter betrifft Aufnahme und Vorschau; zusätzlicher nichtdestruktiver Editierregler bleibt unverändert. Kein physischer Webcam-Test.
