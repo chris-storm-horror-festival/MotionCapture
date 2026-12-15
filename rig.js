@@ -42,13 +42,13 @@ function legPlane(hip,knee,ankle){
  return normal.normalize();
 }
 // Analytic two-bone IK: preserve segment lengths and the measured knee bending plane.
-export function solveLegIK(hip,knee,ankle,target){
+export function solveLegIK(hip,knee,ankle,target,pole=null){
  const a=hip.distanceTo(knee),b=knee.distanceTo(ankle),axis=target.clone().sub(hip),distance=axis.length();
  if(a<1e-5||b<1e-5||distance<1e-5)return null;
  axis.normalize();
  const reach=T.MathUtils.clamp(distance,Math.abs(a-b)+1e-5,a+b-1e-5);
  const along=(a*a-b*b+reach*reach)/(2*reach);
- const bend=knee.clone().sub(hip);bend.addScaledVector(axis,-bend.dot(axis));
+ const bend=pole?pole.clone():knee.clone().sub(hip);bend.addScaledVector(axis,-bend.dot(axis));
  if(bend.lengthSq()<1e-9){
    bend.copy(Math.abs(axis.z)<.8?v(0,0,1):v(1,0,0));bend.addScaledVector(axis,-bend.dot(axis));
  }
@@ -102,7 +102,7 @@ export function correctedTorsoUp(up,right,bias=0,strength=.85){
  if(right.lengthSq()<1e-8||up.lengthSq()<1e-8)return up.clone();
  const angle=torsoPitch(up,right),relative=angle-bias,zone=T.MathUtils.degToRad(7);
  const correction=bias+T.MathUtils.clamp(relative,-zone,zone)*strength;
- return up.clone().applyAxisAngle(right.clone().normalize(),correction);
+ return up.clone().applyAxisAngle(right.clone().normalize(),-correction);
 }
 // Pelvis-centered target: use avatar leg proportions, not the person's absolute bone lengths.
 export function stanceTarget(sourceHip,sourceAnkle,sourceLength,avatarHip,avatarLength,current,strength){
@@ -114,6 +114,23 @@ export function stanceTarget(sourceHip,sourceAnkle,sourceLength,avatarHip,avatar
  result.z=T.MathUtils.lerp(current.z,goal.z,strength);
  result.y=T.MathUtils.lerp(current.y,goal.y,strength*.25);
  return result;
+}
+// Neutral stance correction only when both legs are nearly extended at similar heights.
+export function standingFactor(leftHip,rightHip,leftKnee,rightKnee,leftAnkle,rightAnkle){
+ const legs=[[leftHip,leftKnee,leftAnkle],[rightHip,rightKnee,rightAnkle]];
+ const lengths=legs.map(([h,k,a])=>h.distanceTo(k)+k.distanceTo(a)),avg=(lengths[0]+lengths[1])/2;
+ if(avg<.05)return 0;
+ const extension=Math.min(...legs.map(([h,k,a],i)=>h.distanceTo(a)/Math.max(.001,lengths[i])));
+ const vertical=Math.min(...legs.map(([h,k,a],i)=>(h.y-a.y)/Math.max(.001,lengths[i])));
+ const level=Math.abs(leftAnkle.y-rightAnkle.y)/avg;
+ return T.MathUtils.smoothstep(extension,.91,.985)*T.MathUtils.smoothstep(vertical,.70,.90)*(1-T.MathUtils.smoothstep(level,.035,.15));
+}
+export function palmFrame(wrist,index,pinky,thumb){
+ const forward=mid(index,pinky).sub(wrist),across=index.clone().sub(pinky);
+ if(forward.length()<.025||across.length()<.009)return null;
+ // Thumb is an additional orientation cue, not a substitute for the palm plane.
+ if(thumb){const hint=thumb.clone().sub(pinky);if(hint.dot(across)>0)across.lerp(hint,.20);}
+ return basis(across,forward);
 }
 const primary={Hips:'Spine',Spine:'Spine1',Spine1:'Spine2',Spine2:'Neck',Neck:'Head',Head:'HeadTop_End'};
 for(const s of ['Left','Right'])for(const [a,b] of [['Shoulder','Arm'],['Arm','ForeArm'],['ForeArm','Hand'],['Hand','HandEnd'],['UpLeg','Leg'],['Leg','Foot'],['Foot','ToeBase'],['ToeBase','Toe_End']])primary[s+a]=s+b;
@@ -135,7 +152,7 @@ export class Rig{
    this.root=root;this.bones=getBones(root);this.map=map;this.rest=new Map();this.yaw=Q();
    root.updateMatrixWorld(true);
    for(const b of this.bones)this.rest.set(b,{q:b.quaternion.clone(),p:b.position.clone(),wq:b.getWorldQuaternion(Q()),wp:b.getWorldPosition(v())});
-   this.imageAspect=0;this.lowerImageWeight=.65;this.stanceStrength=.8;this.uprightStrength=.85;this.pitchBias=0;this.stanceMetrics={width:null,pitch:0};this.kneeNormals={};this.floorImage=null;this.floorScale=0;this.contact={Left:{},Right:{}};this.footLockStrength=0;this.segmentLengths=Array(segments.length).fill(null);this.jointHeld=new Map();this.bodyOrientation=null;this.bodyUp=null;this.footNeutral={};this.lowerMetrics={Left:{quality:0},Right:{quality:0},yaw:0,turn:0,quality:0};this.previousYaw=null;this.turn=0;
+   this.imageAspect=0;this.lowerImageWeight=.65;this.stanceStrength=.9;this.uprightStrength=.9;this.minStance=1.85;this.wristStrength=.85;this.palmRest={};this.wristMetrics={Left:0,Right:0};this.pitchBias=0;this.stanceMetrics={width:null,pitch:0};this.kneeNormals={};this.floorImage=null;this.floorScale=0;this.contact={Left:{},Right:{}};this.footLockStrength=0;this.segmentLengths=Array(segments.length).fill(null);this.jointHeld=new Map();this.bodyOrientation=null;this.bodyUp=null;this.footNeutral={};this.lowerMetrics={Left:{quality:0},Right:{quality:0},yaw:0,turn:0,quality:0};this.previousYaw=null;this.turn=0;
    this.headNeutral=Q();this.headNeutralValid=false;this.headMetrics={quality:0,method:'—',yaw:0,pitch:0,roll:0};
    this.byBone=new Map(Object.entries(map).filter(([,b])=>b).map(([r,b])=>[b,r]));
    this.axes=new Map();for(const [role,b] of Object.entries(map)){if(!b)continue;const r=this.rest.get(b);let child=map[primary[role]];
@@ -145,6 +162,7 @@ export class Rig{
      if(!axis||axis.lengthSq()<1e-10){const prev=b.parent&&this.rest.get(b.parent);if(prev&&(/Hand$|Head$|ToeBase$/.test(role)))axis=r.wp.clone().sub(prev.wp);}
      if(axis&&axis.lengthSq()>1e-10)this.axes.set(role,axis.normalize().applyQuaternion(r.wq.clone().invert()));
    }
+   for(const side of ['Left','Right']){const hand=map[side+'Hand'];if(!hand)continue;const find=n=>this.bones.find(b=>norm(b.name)===norm(side+'Hand'+n)),index=find('Index4'),middle=find('Middle4'),thumb=find('Thumb4');if(index&&middle&&thumb){const w=this.rest.get(hand).wp,fi=this.rest.get(index).wp,fm=this.rest.get(middle).wp,ft=this.rest.get(thumb).wp;const forward=mid(fi,fm).sub(w),across=ft.clone().sub(mid(fi,fm));if(forward.length()>.02&&across.length()>.008){const q=basis(across,forward);if(q)this.palmRest[side]=q;}}}
    this.resetTracking();this.reset();
  }
  reset(){for(const b of this.bones){const r=this.rest.get(b);b.quaternion.copy(r.q);b.position.copy(r.p);}this.root.updateMatrixWorld(true);}
@@ -178,10 +196,13 @@ export class Rig{
    if(!Number.isFinite(scale)||scale<.15||scale>1.1)return false;
    this.floorImage=ground;this.floorScale=scale;this.contact={Left:{},Right:{}};return true;
  }
- correctStance(p,conf,threshold){
+ correctStance(p,conf,threshold,force=false){
    const strength=T.MathUtils.clamp(this.stanceStrength,0,1),left=this.map.LeftUpLeg,right=this.map.RightUpLeg;
    if(!strength||!left||!right||Math.min(conf[23],conf[24])<threshold)return;
    const sourceHip=mid(p[23],p[24]),avatarHip=mid(left.getWorldPosition(v()),right.getWorldPosition(v()));
+   const lateral=left.getWorldPosition(v()).sub(right.getWorldPosition(v()));lateral.y=0;const hipWidth=lateral.length();if(hipWidth<.001)return;lateral.normalize();const forward=lateral.clone().cross(v(0,1,0)).normalize();
+   const stand=force?1:([23,24,25,26,27,28].every(i=>conf[i]>=threshold)?standingFactor(p[23],p[24],p[25],p[26],p[27],p[28]):0);this.stanceMetrics.standing=stand;
+   const targetWidth=hipWidth*this.minStance;
    const aim=(bone,from,to)=>{
      if(from.lengthSq()<1e-10||to.lengthSq()<1e-10)return;
      const world=Q().setFromUnitVectors(from.normalize(),to.normalize()).multiply(bone.getWorldQuaternion(Q()));
@@ -194,14 +215,18 @@ export class Rig{
      const h=hip.getWorldPosition(v()),k=knee.getWorldPosition(v()),a=foot.getWorldPosition(v()),fq=foot.getWorldQuaternion(Q());
      const human=p[23+i].distanceTo(p[25+i])+p[25+i].distanceTo(p[27+i]),avatar=h.distanceTo(k)+k.distanceTo(a);
      const target=stanceTarget(sourceHip,p[27+i],human,avatarHip,avatar,a,strength);
+     if(stand>0){const sign=i?-1:1,offset=target.clone().sub(avatarHip).dot(lateral)*sign;const correction=Math.max(0,targetWidth*.5-offset)*stand*strength;target.addScaledVector(lateral,sign*correction);
+       const dx=target.x-h.x,dz=target.z-h.z,reach=avatar*.996;const y=h.y-Math.sqrt(Math.max(0,reach*reach-dx*dx-dz*dz));target.y=T.MathUtils.lerp(target.y,y,stand*strength);
+     }
      if(target.distanceTo(a)<avatar*.008)continue;
-     const sol=solveLegIK(h,k,a,target);if(!sol)continue;
+     const sol=solveLegIK(h,k,a,target,stand>.60?forward:null);if(!sol)continue;
      aim(hip,k.clone().sub(h),sol.knee.clone().sub(h));
      const k2=knee.getWorldPosition(v());aim(knee,foot.getWorldPosition(v()).sub(k2),sol.ankle.clone().sub(k2));
      foot.quaternion.copy((foot.parent?.getWorldQuaternion(Q())||Q()).invert().multiply(fq)).normalize();foot.updateWorldMatrix(false,true);
    }
    if(this.map.LeftFoot&&this.map.RightFoot)this.stanceMetrics.width=this.map.LeftFoot.getWorldPosition(v()).distanceTo(this.map.RightFoot.getWorldPosition(v()));
  }
+ neutralStance(){const p=Array.from({length:33},()=>v()),c=Array(33).fill(1);for(const [side,i] of [['Left',0],['Right',1]])for(const [role,id] of [['UpLeg',23],['Leg',25],['Foot',27]]){const b=this.map[side+role];if(!b)return;p[id+i].copy(b.getWorldPosition(v()));}this.correctStance(p,c,.5,true);this.root.updateMatrixWorld(true);}
  stabilizeFeet(landmarks,dt){
    const strength=T.MathUtils.clamp(this.footLockStrength,0,1);
    for(const [side,i] of [['Left',0],['Right',1]]){
@@ -337,6 +362,11 @@ export class Rig{
        quality=metrics.partialTorso?Math.max(hipsQ,chestQ)*.85:Math.min(hipsQ,chestQ);
      }
      const side=role.startsWith('Left')?'Left':role.startsWith('Right')?'Right':null,leg=side?lower[side]:null;
+     if(side&&/Hand$/.test(role)&&this.palmRest[side]){
+       const j=side==='Left'?0:1,confidence=Math.min(conf[15+j],conf[17+j],conf[19+j]);this.wristMetrics[side]=confidence;
+       const frame=confidence>=Math.max(.42,threshold-.07)?palmFrame(p[15+j],p[19+j],p[17+j],conf[21+j]>=threshold?p[21+j]:null):null;
+       if(frame){const target=frame.multiply(this.palmRest[side].clone().invert()).multiply(r.wq);desired=pq.clone().invert().multiply(target);quality=confidence;const inherited=pq.clone().multiply(old);const dir=mid(p[19+j],p[17+j]).sub(p[15+j]).normalize();if(axis&&dir.lengthSq()>.5){const aligned=Q().setFromUnitVectors(axis.clone().applyQuaternion(inherited).normalize(),dir).multiply(inherited);desired=pq.clone().invert().multiply(aligned.slerp(target,this.wristStrength));}}
+     }
      if(leg&&/Foot$/.test(role)&&leg.footWorld){desired=pq.clone().invert().multiply(leg.footWorld);quality=leg.fq;}
      // The pose model measures one toe landmark, not individual toe joints.
      // Keep the toe joint's rest rotation; foot rotation carries the whole shoe.
@@ -348,7 +378,7 @@ export class Rig{
        }
        // Keep the last local head/neck orientation if the face is obscured.
      }
-     if(role!=='Head'&&role!=='Neck'&&!(leg&&/Foot$/.test(role)&&leg.fq<limit)&&!desired&&axis&&t[next]&&t[role]){
+     if(role!=='Head'&&role!=='Neck'&&!(leg&&/Foot$/.test(role)&&leg.fq<limit)&&!(/Hand$/.test(role)&&this.palmRest[side]&&this.wristMetrics[side]<Math.max(.42,threshold-.07))&&!desired&&axis&&t[next]&&t[role]){
        const d=t[next].clone().sub(t[role]);if(d.lengthSq()>1e-7){
          d.normalize();
          // Start from the preceding local pose, rather than a rest-axis flip every frame.
@@ -381,7 +411,7 @@ export class Rig{
        }
      }
      if(desired&&quality>=Math.max(.25,threshold-(leg&&/UpLeg$|Leg$/.test(role)?.14:.08))){
-       const angle=old.angleTo(desired.normalize()),speed=angle/dt,cutoff=2.2+(1-smoothing)*12+Math.min(18,speed*1.1);
+       const angle=old.angleTo(desired.normalize()),speed=angle/dt,cutoff=1.6+(1-smoothing)*8+Math.min(17,speed*.85);
        const gain=(1-Math.exp(-dt*cutoff*2*Math.PI))*(.5+.5*quality);
        const held=this.jointHeld.get(b)||0, recovering=held>0?Math.max(0,held-dt):0;this.jointHeld.set(b,recovering);
        const maxStep=(this.reacquire>0||recovering>0?7:22)*dt;

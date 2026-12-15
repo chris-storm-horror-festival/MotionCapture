@@ -102,3 +102,6 @@ Bildgestützte Unterkörperkorrektur: sichtbare Knie-, Knöchel- und Fersen-/Zeh
 
 ## Alpha 2.8.1 — Stance & Posture
 Pelvis-relative ankle targets scaled to avatar leg lengths, analytic two-bone IK for each leg, independent stance-width strength 80%, retains existing foot orientation and fixed segment lengths. Sagittal torso tilt correction with 7° dead zone and calibrated neutral pitch bias, default 85%; larger intended lean still tracked. Both rigs supported. In-place limitation: no pelvis translation, extreme stance or squat constrained by reach. Real camera test pending.
+
+## Alpha 2.9 — Natural Motion
+Korrigiert falsches Rotationsvorzeichen aus 2.8.1 (Test zuvor fehlgeschlagen). Breitere initiale Standpose ohne Änderung der Bind-Pose. Mindeststandbreite 185 % des Hüftgelenkabstands nur bei annähernd gestreckten, ähnlich hohen Beinen, mit IK und neutraler Knieebene; freie Schritte bleiben möglich. Handrotation aus Handgelenk, Zeigefinger, kleinem Finger und optional Daumen, angepasst an das Kreiskicker-Rig mit Thumb/Index/Middle-Ketten; unsichere Hände halten. Adaptive Gelenkfilter und interpolierte Live-Vorschau bis 60 FPS (keine zusätzliche KI-Inferenz). Einzelne Finger nicht separat erfasst. Webcam-Test offen.
