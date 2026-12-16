@@ -111,3 +111,12 @@ MediaPipe HandLandmarker zusätzlich zum Körpermodell, 21 Punkte je Hand, getre
 
 ## Alpha 3.1 — Motion Polish
 Adaptiver Quaternion-Filter nach dem gesamten Retargeting einschließlich Knie-IK, Handgelenk und Standkorrektur, mit kleinem Winkel-Totbereich, zeitbasierter Geschwindigkeitsbegrenzung und eigenem Regler (65%). Standkorrektur weich einblenden und beim Anheben rasch lösen. Kniepol kontinuierlich mischen statt hart umschalten. Live-Interpolation startet nach Abschluss der Inferenz statt vor ihr, mit weichem Übergang. Der finale Filter betrifft Aufnahme und Vorschau; zusätzlicher nichtdestruktiver Editierregler bleibt unverändert. Kein physischer Webcam-Test.
+
+## Alpha 3.2 — Tracking-Fix (Handgelenke, Beine, Tiefe)
+- Handgelenke: Die Handflächen-Ruhelage wird jetzt aus dem echten Hand-Mesh bestimmt (Hauptachsen der Hand-Vertices), nicht mehr aus den Fingerspitzen-Bones. Beim Kreiskicker-Rig lagen diese um 95° (links) bzw. 61° (rechts) falsch – daher die dauerhaft verdrehten Hände. Für das eingebaute 49-Bone-Rig sind die gemessenen Achsen hinterlegt.
+- Unterarm übernimmt die Hälfte der Hand-Drehung (Pronation/Supination) → weniger „Bonbonpapier“-Verdrehung am Handgelenk.
+- Hand-KI läuft auf einem Ausschnitt um jedes Handgelenk statt auf dem ganzen Bild: bei Ganzkörper-Aufnahmen werden die kleinen Hände deutlich öfter erkannt (Test: 231 statt 35 Hand-Frames). Plötzliche Handflächen/Handrücken-Verwechslungen werden ignoriert.
+- Beine: Knie/Knöchel im Bild bleiben auch bei niedriger KI-Sichtbarkeit nutzbar (dunkle Hose, Füße am Bildrand). Vorher froren die Beine dann in der engen Ruhepose ein.
+- Standbreite wird relativ zur Beckenmitte und Beinlänge übertragen (vorher zu eng, weil MediaPipe-Hüftpunkte weiter auseinander liegen als die Rig-Hüftgelenke).
+- Nicht erkannte Beine gehen weich in die neutrale Standpose, Füße ohne Ferse/Zehen bleiben flach am Boden.
+- Die Bild-Korrektur der Beine drückt die Tiefe (Knie nach vorn) nicht mehr flach; gebeugte Knie bleiben gebeugt, solange nicht beide Füße belastet am Boden stehen.
