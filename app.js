@@ -1,3 +1,4 @@
+import {isIPhoneCamera,cameraChoices,chooseIPhone,cameraProfile} from './camera.js?v=3.4';
 import {CropSchedule,handCandidates,liveResolution,previewWeight} from './performance.js?v=3.3';
 import {clone as cloneSkeleton} from 'three/addons/utils/SkeletonUtils.js';
 import {PoseSlots,describePose,torsoEvidence} from './dual.js?v=3.3';
@@ -105,6 +106,8 @@ function updateLiveUI(){
 const mediaDevices=navigator.mediaDevices;
 let cameraDevices=[],cameraListSeq=0;
 function cameraInfo(msg){$('cameraInfo').textContent=msg;}
+function iphoneInfo(msg){$('iphoneInfo').textContent=msg;}
+function activeCamera(){return stream?.getVideoTracks()[0]||null;}
 function cameraConstraints(deviceId,facing,height){
  const video={width:{ideal:Math.round(height*16/9)},height:{ideal:height},frameRate:{ideal:30}};
  if(deviceId)video.deviceId={exact:deviceId};
@@ -117,10 +120,12 @@ async function refreshCameras(){
  try{
  const devices=(await mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
  if(seq!==cameraListSeq)return cameraDevices;
- cameraDevices=devices.filter(d=>d.deviceId);
+ cameraDevices=cameraChoices(devices);
  const sel=$('cameraDevice'),previous=sel.value;
- sel.replaceChildren(new Option('Automatisch / Standardkamera',''),...cameraDevices.map((d,i)=>new Option(d.label||'Kamera '+(i+1)+' (Name nach Freigabe)',d.deviceId)));
+ sel.replaceChildren(new Option('Automatisch / Standardkamera',''),...cameraDevices.map((d,i)=>new Option((d.iphone?'📱 ':'')+(d.label||'Kamera '+(i+1)+' (Name nach Freigabe)'),d.deviceId)));
  sel.value=cameraDevices.some(d=>d.deviceId===previous)?previous:'';
+ const active=activeCamera(),id=active?.getSettings?.().deviceId,iphone=active&&(isIPhoneCamera(active.label)||cameraDevices.some(d=>d.iphone&&d.deviceId===id));
+ if(iphone)iphoneInfo('iPhone-Kamera verbunden');else if(cameraDevices.some(d=>d.iphone))iphoneInfo('iPhone verfügbar • auswählen oder iPhone-Taste drücken');else iphoneInfo('iPhone nicht in Kameraliste • Integrationskamera am iPhone aktivieren. Auch manuelle Auswahl möglich.');
  if(source!=='camera'){
  const known=devices.filter(d=>d.label).length;
  cameraInfo(devices.length?(known?devices.length+' Kamera(s) erkannt.':'Kamera gefunden. Namen erscheinen nach Kamerafreigabe.'):'Noch keine Kamera angezeigt. Bitte Live-Kamera starten und Zugriff erlauben.');
@@ -129,7 +134,7 @@ async function refreshCameras(){
  }catch(e){if(source!=='camera')cameraInfo('Kameraliste nicht verfügbar. Live-Kamera starten.');return [];}
 }
 async function requestCamera(){
- const deviceId=$('cameraDevice').value,facing=$('facing').value,res=$('captureRes').value,height=res==='high'?1080:res==='low'?480:720;
+ const deviceId=$('cameraDevice').value,facing=$('facing').value,res=$('captureRes').value,{height}=cameraProfile(res,cameraDevices.some(d=>d.deviceId===deviceId&&d.iphone));
  try{return await mediaDevices.getUserMedia(!deviceId&&!facing?{video:true,audio:false}:cameraConstraints(deviceId,facing,height))}
  catch(e){
  if(!['OverconstrainedError','NotFoundError','TypeError'].includes(e.name))throw e;
@@ -146,9 +151,11 @@ async function startCamera(preopened=null){
  video.muted=true;video.playsInline=true;video.setAttribute('playsinline','');video.srcObject=stream;video.controls=false;
  await video.play();source='camera';live=true;resetCaptureState();scheduleVideoFrames();updateLiveUI();
  const track=stream.getVideoTracks()[0];if(!track)throw Error('Keine Videospur von der Kamera empfangen.');
- const showCamera=()=>{const settings=track.getSettings?.()||{};cameraInfo((track.label||'Aktive Kamera')+(settings.width&&settings.height?' • '+settings.width+' × '+settings.height:'')+(settings.frameRate?' • '+Math.round(settings.frameRate)+' FPS':''));};
+ const showCamera=()=>{if(activeCamera()!==track)return;const settings=track.getSettings?.()||{};cameraInfo((track.label||'Aktive Kamera')+(settings.width&&settings.height?' • '+settings.width+' × '+settings.height:'')+(settings.frameRate?' • '+Math.round(settings.frameRate)+' FPS':''));if(cameraDevices.some(d=>d.deviceId===settings.deviceId))$('cameraDevice').value=settings.deviceId;if(isIPhoneCamera(track.label)||cameraDevices.some(d=>d.iphone&&d.deviceId===settings.deviceId))iphoneInfo('iPhone-Kamera verbunden • '+(settings.width||'?')+' × '+(settings.height||'?')+' • '+Math.round(settings.frameRate||0)+' FPS');};
  showCamera();refreshCameras().then(showCamera);
- track.addEventListener('ended',()=>{if(source==='camera'&&stream?.getVideoTracks().includes(track)){stopSource();cameraInfo('Kamera getrennt. Bitte neu starten.');status('Kamera getrennt. Bitte neu starten.');refreshCameras();}},{once:true});
+ track.addEventListener('mute',()=>{if(activeCamera()!==track)return;cameraInfo('Kamera vorübergehend pausiert • iPhone ggf. sperren und stabil aufstellen');if(isIPhoneCamera(track.label))iphoneInfo('iPhone pausiert • Verbindung prüfen');});
+ track.addEventListener('unmute',()=>{if(activeCamera()!==track)return;invalidateLiveJobs();rig.resetTracking(true);secondRig?.resetTracking(true);lastPoseTime=null;lastTime=-1;showCamera();});
+ track.addEventListener('ended',()=>{if(source==='camera'&&stream?.getVideoTracks().includes(track)){stopSource();cameraInfo('Kamera getrennt. Bitte neu starten.');iphoneInfo('Verbindung getrennt • Kameras aktualisieren oder iPhone erneut verbinden.');status('Kamera getrennt. Bitte neu starten.');refreshCameras();}},{once:true});
  status('Kamera läuft • KI wird vorbereitet …');try{await init();status('Live-Tracking aktiv • Aufnahme ist optional.');}catch(e){live=false;status('Kamera aktiv, KI-Start fehlgeschlagen: '+(e.message||e)+'. Kamera aktivieren zum erneuten Versuch.');}
  }catch(e){
  stopSource();const hints={NotAllowedError:'Kamerazugriff verweigert. macOS: Systemeinstellungen → Datenschutz & Sicherheit → Kamera; im Browser diese Website erlauben.',NotReadableError:'Kamera nicht verfügbar. FaceTime, Zoom oder andere Kamera-Apps schließen.',NotFoundError:'Ausgewählte Kamera nicht gefunden. Kameraliste aktualisieren oder Automatisch wählen.',OverconstrainedError:'Kamera unterstützt die gewählten Einstellungen nicht.',SecurityError:'Kamera durch Browser- oder Systemeinstellungen gesperrt.',AbortError:'Kamerastart abgebrochen. Erneut versuchen.'};
@@ -156,6 +163,19 @@ async function startCamera(preopened=null){
  }finally{busy=false;updateLiveUI()}
 }
 click('start',()=>startCamera());
+click('iphoneCamera',async()=>{
+ guard();if(!mediaDevices?.enumerateDevices||!mediaDevices?.getUserMedia)throw Error('Kamera benötigt HTTPS und einen aktuellen Browser.');
+ let devices=await refreshCameras();
+ // Before a site has camera permission, browsers commonly hide device labels.
+ if(!devices.some(d=>d.iphone)&&!activeCamera()&&!devices.some(d=>d.label)){
+   busy=true;let probe;try{iphoneInfo('Kamerazugriff erlauben, um Gerätenamen zu erkennen …');probe=await mediaDevices.getUserMedia({video:true,audio:false});devices=await refreshCameras();}finally{probe?.getTracks().forEach(t=>t.stop());busy=false;}
+ }
+ const candidates=devices.filter(d=>d.iphone);
+ const choice=chooseIPhone(devices.map(d=>({...d,kind:'videoinput'})),$('cameraDevice').value);
+ if(!choice){iphoneInfo(candidates.length>1?'Mehrere iPhone-Kameras gefunden • gewünschtes Gerät in Webcam / Kamera wählen.':'Kein iPhone erkannt • Integrationskamera, WLAN/Bluetooth und USB-Verbindung prüfen. Falls der Browser einen anderen Namen verwendet, Gerät manuell wählen.');$('cameraDevice').focus();return;}
+ $('cameraDevice').value=choice.deviceId;
+ await startCamera();
+});
 click('refreshCameras',async()=>{await refreshCameras();status('Kameraliste aktualisiert.');});
 change('cameraDevice',async()=>{if(source==='camera')await startCamera();});
 click('switchCam',async()=>{
