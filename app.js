@@ -3,7 +3,7 @@ import {isIPhoneCamera,cameraChoices,chooseIPhone,cameraProfile,formatRatio,form
 import {CropSchedule,handCandidates,liveResolution,previewWeight} from './performance.js?v=3.3';
 import {clone as cloneSkeleton} from 'three/addons/utils/SkeletonUtils.js';
 import {PoseSlots,describePose,torsoEvidence} from './dual.js?v=3.3';
-import {openLibrary,readLibrary,writeLibrary,isStoredClip,readPlayerModel,writePlayerModel} from './storage.js?v=2.7.1';
+import {openLibrary,readLibrary,writeLibrary,isStoredClip,readPlayerModel,writePlayerModel} from './storage.js?v=3.5.5';
 import {smoothFrame,smoothFrames,regularizeFrames,validFrames,makeAnimation,cleanClipName,renameClipMetadata,cleanDescription,clipMetadata,embedClipMetadata,codexManifest} from './clips.js?v=3.5.3';
 import {attachRecordShortcut} from './keyboard.js?v=2.1';
 import {attachVoice} from './voice.js?v=1.9';
@@ -12,6 +12,7 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
 import {referenceRig,kreiskickerRig,kreiskickerBones,Rig,roles,getBones,mixFrame,averageFrames,spec,matchHands,handCropRegion,uncropHand} from './rig.js?v=3.5.1';
+let player2026Slot=null;
 let libraryDb=null,storedClips=[],storageError='',pendingWrites=0,writeFailed=false;
 try{libraryDb=await openLibrary();storedClips=(await readLibrary(libraryDb)).filter(c=>isStoredClip(c,validFrames)).sort((a,b)=>(a.savedAt||0)-(b.savedAt||0));}catch(e){storageError=e.message||String(e);libraryDb=null;}
 function storageStatus(msg){document.getElementById('storageStatus').textContent=msg;}
@@ -42,7 +43,7 @@ function previewFrame(i){if(!previewCache||previewSource!==frames||previewAmount
 function refresh(){const n=frames.length;$('count').textContent=n;$('drops').textContent=drops;$('seek').max=Math.max(0,n-1);$('seek').value=idx;$('time').textContent=(frames[idx]?.t||0).toFixed(2)+' s';$('range').textContent='IN '+ip+' / OUT '+op;drawTimeline();}
 function drawTimeline(){const w=tl.clientWidth,h=tl.clientHeight;if(!w||!h)return;if(tl.width!==w||tl.height!==h){tl.width=w;tl.height=h;}tc.fillStyle='#0c141e';tc.fillRect(0,0,w,h);if(!frames.length)return;const x=i=>8+(w-16)*i/Math.max(1,frames.length-1);tc.fillStyle='#234937';tc.fillRect(x(ip),4,Math.max(2,x(op)-x(ip)),h-8);const stride=Math.max(1,Math.ceil(frames.length/w));for(let i=0;i<frames.length;i+=stride){tc.fillStyle=frames[i].quality>=.7?'#73e6a8':'#e9b569';tc.fillRect(x(i),h*.35,2,h*.35);}tc.fillStyle='#fff';tc.fillRect(x(idx),2,2,h-4);}
 new ResizeObserver(()=>{const el=$('viewport');renderer.setSize(el.clientWidth,el.clientHeight,false);camera.aspect=el.clientWidth/Math.max(1,el.clientHeight);camera.updateProjectionMatrix();drawTimeline()}).observe($('viewport'));
-function mapping(){const wrap=$('map');wrap.replaceChildren();for(const role of roles){const l=document.createElement('label'),s=document.createElement('select');s.dataset.role=role;l.textContent=role;s.append(new Option('— Nicht zugeordnet —','-1'),...rig.bones.map((b,i)=>new Option(b.name,i)));s.value=String(rig.bones.indexOf(rig.map[role]));l.append(s);wrap.append(l)}$('bone').replaceChildren(...rig.bones.map((b,i)=>new Option(b.name,i)));$('rigInfo').textContent=(root.userData.kreiskickerOriginal?'KREISKICKER GOLD • Original-Rig':reference?'Mixamo Referenz':'Importiertes GLB')+' • '+rig.bones.length+' Bones • '+roles.filter(r=>rig.map[r]).length+'/'+roles.length+' zugeordnet';}
+function mapping(){const wrap=$('map');wrap.replaceChildren();for(const role of roles){const l=document.createElement('label'),s=document.createElement('select');s.dataset.role=role;l.textContent=role;s.append(new Option('— Nicht zugeordnet —','-1'),...rig.bones.map((b,i)=>new Option(b.name,i)));s.value=String(rig.bones.indexOf(rig.map[role]));l.append(s);wrap.append(l)}$('bone').replaceChildren(...rig.bones.map((b,i)=>new Option(b.name,i)));$('rigInfo').textContent=(root.userData.kreiskickerNewPlayer?'KREISKICKER • Spieler 2026 (49 Original-Bones)':root.userData.kreiskickerOriginal?'KREISKICKER GOLD • Original-Rig':reference?'Mixamo Referenz':'Importiertes GLB')+' • '+rig.bones.length+' Bones • '+roles.filter(r=>rig.map[r]).length+'/'+roles.length+' zugeordnet';}
 function visibility(){if(!root)return;helper.visible=$('bones').checked;root.traverse(o=>{if(o.isMesh)o.visible=$('mesh').checked});if(secondRoot){secondRoot.visible=personCount===2&&secondVisible&&live&&!playing;secondHelper.visible=secondRoot.visible&&$('bones').checked;secondRoot.traverse(o=>{if(o.isMesh)o.visible=$('mesh').checked});}}
 function setView(mode){
  if(mode!=='skeleton'&&!root?.userData.realPlayer){
@@ -71,6 +72,29 @@ async function importPlayer(file){
   status('Echtes GLB-Spielermodell geladen. Beide Rigs verwenden das Mesh.');
  }finally{busy=false;}
 }
+// Separate slot: never overwrite the existing imported player or clip library.
+async function parsePlayer2026(bytes,filename){
+ const obj=await parsePlayer(bytes,filename),bones=getBones(obj);
+ if(bones.length!==kreiskickerBones.length)throw Error('Spieler 2026 benötigt exakt 49 Original-Bones.');
+ for(let i=0;i<bones.length;i++){
+  const [name,parent,p,q]=kreiskickerBones[i],b=bones[i];
+  if(b.name!==name||(parent>=0?b.parent!==bones[parent]:b.parent?.isBone)||b.position.distanceTo(new T.Vector3().fromArray(p))>0.0001||1-Math.abs(b.quaternion.dot(new T.Quaternion().fromArray(q).normalize()))>0.00001)
+   throw Error('Rig stimmt nicht mit Kreiskicker Gold überein: '+name);
+ }
+ obj.userData.kreiskickerNewPlayer=true;
+ obj.userData.palmFrames={Left:{forward:[-.4992,.8639,.0674],across:[.8015,.4308,.4147]},Right:{forward:[-.1251,.9863,.1072],across:[.7536,.0242,.6569]}};
+ return obj;
+}
+async function selectPlayer2026(slot,save=false){
+ guard();busy=true;
+ try{
+  const obj=await parsePlayer2026(slot.bytes,slot.name);
+  setRig(obj,false);setView('both');player2026Slot=slot;
+  if(save&&libraryDb){try{await writePlayerModel(libraryDb,slot,'player2026');}catch(e){status('Spieler geladen; lokale Modellsicherung fehlgeschlagen: '+e.message);return;}}
+  status('Spieler 2026 geladen • 49 Original-Bones • '+(libraryDb?'separater Modell-Slot':'nur Sitzung'));
+  $('player2026State').textContent='✓ Spieler 2026 bereit • Skelett und Mesh';
+ }finally{busy=false;}
+}
 function removeSecond(){if(secondRoot)scene.remove(secondRoot,secondHelper);secondHelper?.dispose();secondRoot=secondRig=secondHelper=null;secondVisible=false;secondLost=true;secondLast=secondWorld=null;slots.reset();}
 function buildSecond(){removeSecond();if(personCount!==2||!root)return;secondRoot=cloneSkeleton(root);const bones=getBones(secondRoot);for(let i=0;i<bones.length;i++){const r=rig.rest.get(rig.bones[i]);bones[i].position.copy(r.p);bones[i].quaternion.copy(r.q);}secondRoot.updateMatrixWorld(true);const map=Object.fromEntries(Object.entries(rig.map).map(([role,b])=>[role,bones[rig.bones.indexOf(b)]||null]));secondRig=new Rig(secondRoot,map);secondRig.neutralStance();const box=new T.Box3().setFromObject(root),size=box.getSize(new T.Vector3()),h=Math.max(.5,size.y);secondRoot.position.x+=h*.8;scene.add(secondRoot);secondHelper=new T.SkeletonHelper(secondRoot);secondHelper.material.depthTest=false;secondHelper.renderOrder=10;scene.add(secondHelper);controls.target.x+=h*.4;camera.position.x+=h*.4;camera.position.z+=h*.75;controls.update();visibility();}
 function resetPeople(){invalidateLiveJobs();slots.reset();secondVisible=false;secondLost=true;secondQ=null;secondLast=secondWorld=null;secondRig?.resetTracking();visibility();$('peopleStatus').textContent='0 / '+personCount+' Personen';}
@@ -84,6 +108,8 @@ click('genericRig',()=>{guard();setRig(referenceRig(),true)});
 click('reference',()=>{guard();setRig(kreiskickerRig(),false)});
 change('rigFile',async e=>{try{await importPlayer(e.target.files[0]);}finally{e.target.value=''}});
 click('loadPlayer',()=>{guard();$('rigFile').click();});
+click('player2026',async()=>{guard();if(player2026Slot){await selectPlayer2026(player2026Slot);return;}$('rig2026File').click();});
+change('rig2026File',async e=>{try{guard();const f=e.target.files[0];if(f)await selectPlayer2026({name:f.name,bytes:await f.arrayBuffer()},true);}finally{e.target.value='';}});
 click('remap',()=>{guard();if(frames.length)saveClip(false);const map=Object.fromEntries([...$('map').querySelectorAll('select')].map(s=>[s.dataset.role,rig.bones[Number(s.value)]||null]));const mapped=Object.values(map).filter(Boolean);if(new Set(mapped).size!==mapped.length)throw Error('Jeder Bone darf nur einer Rolle zugeordnet sein.');rig.reset();rig=new Rig(root,map);frames=[];undo=[];activeClipId=null;invalidatePreview();idx=ip=op=0;mapping();refresh();renderLibrary();buildSecond();status('Mapping übernommen.')});
 $('bones').onchange=$('mesh').onchange=()=>setView($('bones').checked?($('mesh').checked?'both':'skeleton'):$('mesh').checked?'model':'skeleton');
 $('viewMode').onchange=()=>setView($('viewMode').value);
@@ -415,6 +441,7 @@ function tick(now){
 }
 
 window.addEventListener('pagehide',()=>{if(source==='camera')stopSource()});document.addEventListener('visibilitychange',()=>{if(!document.hidden){lastTime=-1;lastPoseTime=null;rig.resetTracking(true);if(source==='camera'&&video.paused)video.play().catch(e=>status(e.message));}});setRig(kreiskickerRig(),false);setView('skeleton');syncSmooth();updateLiveUI();status('Kreiskicker Original-Rig • 49 Bones • Live-Kamera starten');
+if(libraryDb){try{player2026Slot=await readPlayerModel(libraryDb,'player2026');if(player2026Slot?.bytes)$('player2026State').textContent='✓ Spieler 2026 lokal gespeichert • per Klick auswählen';}catch(e){status('Spieler-2026-Slot konnte nicht gelesen werden: '+e.message);}}
 if(libraryDb){try{const saved=await readPlayerModel(libraryDb);if(saved?.bytes){const obj=await parsePlayer(saved.bytes,saved.name);setRig(obj,false);setView('model');updateModelState();$('modelState').textContent+=' • lokal wiederhergestellt';status('Gespeichertes Spielermodell wiederhergestellt.');}}catch(e){status('Modell konnte nicht wiederhergestellt werden: '+(e.message||e));}}refreshCameras();mediaDevices?.addEventListener?.('devicechange',()=>refreshCameras());requestAnimationFrame(tick);
 if(window.cameraBoot){window.cameraBoot.connect(s=>startCamera(s).catch(e=>{status(e.message||String(e));cameraInfo(e.message||String(e));}));}
 

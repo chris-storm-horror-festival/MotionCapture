@@ -24,9 +24,9 @@ export function isStoredClip(c,validFrames){
  try{const bones=JSON.parse(c.rig);return typeof c.id==='string'&&typeof c.name==='string'&&Array.isArray(bones)&&bones.length>0&&bones.length<=500&&Number.isFinite(c.fps)&&c.fps>=1&&c.fps<=120&&Number.isFinite(c.smooth)&&c.smooth>=0&&c.smooth<=1&&validFrames(c.frames,bones.length);}catch{return false;}
 }
 
-export function readPlayerModel(db){
- return new Promise((resolve,reject)=>{try{const tx=db.transaction('models','readonly'),r=tx.objectStore('models').get('player');r.onsuccess=()=>resolve(r.result||null);r.onerror=()=>reject(r.error);tx.onabort=()=>reject(tx.error);}catch(e){reject(e);}});
+export function readPlayerModel(db,id='player'){
+ return new Promise((resolve,reject)=>{try{const tx=db.transaction('models','readonly'),r=tx.objectStore('models').get(id);r.onsuccess=()=>resolve(r.result||null);r.onerror=()=>reject(r.error);tx.onabort=()=>reject(tx.error);}catch(e){reject(e);}});
 }
-export function writePlayerModel(db,model){
- return new Promise((resolve,reject)=>{try{const tx=db.transaction('models','readwrite'),s=tx.objectStore('models');if(model)s.put({...model,id:'player'});else s.delete('player');tx.oncomplete=()=>resolve();tx.onerror=tx.onabort=()=>reject(tx.error||Error('Modell konnte nicht gespeichert werden.'));}catch(e){reject(e);}});
+export function writePlayerModel(db,model,id='player'){
+ return new Promise((resolve,reject)=>{try{const tx=db.transaction('models','readwrite'),s=tx.objectStore('models');if(model)s.put({...model,id});else s.delete(id);tx.oncomplete=()=>resolve();tx.onerror=tx.onabort=()=>reject(tx.error||Error('Modell konnte nicht gespeichert werden.'));}catch(e){reject(e);}});
 }
