@@ -34,3 +34,21 @@ export function clampCameraZoom(value,range){
 export function formatMatches(mode,width,height){
  const ratio=formatRatio(mode);return !ratio||width>0&&height>0&&Math.abs(width/height-ratio)/ratio<.08;
 }
+
+// Apple Continuity Camera owns the sensor/lens and framing. Avoid requesting a cropped
+// capture mode for this virtual device. A browser may expose an independent ultrawide device.
+export function isUltraWideCamera(label=''){
+ return /ultra[\s-]*(?:wide|weitwinkel)|(?:^|\s)0[.,]5\s*[x×]/i.test(String(label))&&!/desk\s*view|schreibtischansicht/i.test(String(label));
+}
+export function findUltraWide(devices,activeId=''){
+ const list=devices.filter(d=>d.deviceId&&d.deviceId!==activeId&&isUltraWideCamera(d.label));
+ return list.length===1?list[0]:null;
+}
+export function nativeCameraRequest(deviceId='',facing='',iphone=false,mode='auto',shortEdge=720){
+ const video={frameRate:{ideal:30}};
+ if(deviceId)video.deviceId={exact:deviceId};else if(facing==='user'||facing==='environment')video.facingMode={ideal:facing};
+ if(!iphone&&mode!=='auto')Object.assign(video,formatConstraints(mode,shortEdge));
+ return {video,audio:false};
+}
+export function previewRatio(mode,width,height){return formatRatio(mode)||(width>0&&height>0?width/height:4/3);}
+export function zoomVerified(requested,actual,range){return Number.isFinite(actual)&&Math.abs(actual-requested)<=Math.max(.025,(range?.step||.01)*.6);}
