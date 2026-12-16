@@ -1,3 +1,4 @@
+import {CropSchedule,handCandidates,liveResolution,previewWeight} from './performance.js?v=3.2.1';
 import {clone as cloneSkeleton} from 'three/addons/utils/SkeletonUtils.js';
 import {PoseSlots,describePose} from './dual.js?v=2.7';
 import {openLibrary,readLibrary,writeLibrary,isStoredClip,readPlayerModel,writePlayerModel} from './storage.js?v=2.7.1';
@@ -23,14 +24,15 @@ const $=s=>document.getElementById(s),video=$('video'),canvas=$('overlay'),ctx=c
 const status=s=>{$('status').textContent=s;$('log').textContent=new Date().toLocaleTimeString()+' '+s+'\n'+$('log').textContent.slice(0,3500)};
 const click=(s,f)=>$(s).onclick=async()=>{try{await f()}catch(e){status(e.message||String(e));console.error(e)}};
 const change=(s,f)=>$(s).onchange=async e=>{try{await f(e)}catch(e){status(e.message||String(e));console.error(e)}};
-const scene=new T.Scene();scene.background=new T.Color(0x080e15);const camera=new T.PerspectiveCamera(42,1,.01,100),renderer=new T.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(1.5,devicePixelRatio));$('viewport').appendChild(renderer.domElement);
+const scene=new T.Scene();scene.background=new T.Color(0x080e15);const camera=new T.PerspectiveCamera(42,1,.01,100),renderer=new T.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(1,devicePixelRatio));$('viewport').appendChild(renderer.domElement);
 const controls=new OrbitControls(camera,renderer.domElement);controls.enableDamping=true;scene.add(new T.HemisphereLight(0xc9e8ff,0x354039,2),new T.GridHelper(12,48,0x466878,0x263746));const light=new T.DirectionalLight(0xffffff,2.4);light.position.set(3,5,4);scene.add(light);
 let lastPoseTime=null,lostTime=0,trackingLost=false,calibrationSamples=[],detectCost=0,rateAvg=0;
-let sourceGeneration=0,frameCallback=null,liveFrameSerial=0,lastProcessedSerial=-1,liveMediaTime=0,inferenceSize=640,lastRendered=0,lastLiveLabel='',displayMotion=null;
+let sourceGeneration=0,frameCallback=null,liveFrameSerial=0,lastProcessedSerial=-1,liveMediaTime=0,inferenceSize=640,lastRendered=0,lastLiveLabel='',displayMotion=null,previewRate=0,lastStats=0,lastTimeline=0;
 const inferenceCanvas=document.createElement('canvas'),inferenceCtx=inferenceCanvas.getContext('2d',{alpha:false});
 const hasVideoFrames=typeof video.requestVideoFrameCallback==='function';
 let rig,root,helper,reference=true,frames=[],fps=30,idx=0,ip=0,op=0,undo=[],source='',stream=null,url=null,pose=null,handDetector=null,handCache=null,handStamp=-Infinity,handCost=0,vision=null,modelKey='',initPromise=null,record=false,live=false,playing=false,scanning=false,cancel=false,busy=false,lastTime=-1,lastDetect=0,stamp=0,recordStart=0,lastSlot=-1,drops=0,playStart=0,playOffset=0,quality=0,lastWorld=null,lastLandmarks=null;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const cropSchedule=new CropSchedule();let liveWorker=null,workerKey='',workerReady=false,workerFailedKey='',workerPending=null,workerTimer=null,workerId=0,liveEpoch=0,fallbackPending=false;
 const slots=new PoseSlots();let personCount=1,secondRoot=null,secondRig=null,secondHelper=null,secondVisible=false,secondLost=true,secondQ=null,secondQuality=0,secondFrames=[],secondLast=null,secondWorld=null;
 let clips=storedClips,activeClipId=null,clipSerial=storedClips.reduce((n,c)=>Math.max(n,Number(/^Take_(\d+)$/.exec(c.name)?.[1])||0),0),editSmooth=.35,previewCache=null,previewSource=null,previewAmount=-1;
 function invalidatePreview(){previewCache=null;}
@@ -69,13 +71,13 @@ async function importPlayer(file){
 }
 function removeSecond(){if(secondRoot)scene.remove(secondRoot,secondHelper);secondHelper?.dispose();secondRoot=secondRig=secondHelper=null;secondVisible=false;secondLost=true;secondLast=secondWorld=null;slots.reset();}
 function buildSecond(){removeSecond();if(personCount!==2||!root)return;secondRoot=cloneSkeleton(root);const bones=getBones(secondRoot);for(let i=0;i<bones.length;i++){const r=rig.rest.get(rig.bones[i]);bones[i].position.copy(r.p);bones[i].quaternion.copy(r.q);}secondRoot.updateMatrixWorld(true);const map=Object.fromEntries(Object.entries(rig.map).map(([role,b])=>[role,bones[rig.bones.indexOf(b)]||null]));secondRig=new Rig(secondRoot,map);secondRig.neutralStance();const box=new T.Box3().setFromObject(root),size=box.getSize(new T.Vector3()),h=Math.max(.5,size.y);secondRoot.position.x+=h*.8;scene.add(secondRoot);secondHelper=new T.SkeletonHelper(secondRoot);secondHelper.material.depthTest=false;secondHelper.renderOrder=10;scene.add(secondHelper);controls.target.x+=h*.4;camera.position.x+=h*.4;camera.position.z+=h*.75;controls.update();visibility();}
-function resetPeople(){slots.reset();secondVisible=false;secondLost=true;secondQ=null;secondLast=secondWorld=null;secondRig?.resetTracking();visibility();$('peopleStatus').textContent='0 / '+personCount+' Personen';}
-function setRig(obj,ref){displayMotion=null;if(!getBones(obj).length)throw Error('Das GLB enthält keine Bones.');if(root){if(frames.length)saveClip(false);removeSecond();scene.remove(root,helper);helper.dispose();root.traverse(o=>{if(o.isMesh){o.geometry?.dispose();for(const m of Array.isArray(o.material)?o.material:[o.material])m?.dispose()}})}root=obj;reference=ref;if(!root.userData.realPlayer){$('bones').checked=true;$('mesh').checked=false;$('viewMode').value='skeleton';}scene.add(root);rig=new Rig(root);rig.neutralStance();helper=new T.SkeletonHelper(root);helper.material.depthTest=false;helper.renderOrder=10;scene.add(helper);frames=[];undo=[];activeClipId=null;invalidatePreview();idx=ip=op=0;playing=false;mapping();visibility();const box=new T.Box3().setFromObject(root),size=box.getSize(new T.Vector3()),c=box.getCenter(new T.Vector3()),h=Math.max(size.x,size.y,size.z,.5);controls.target.copy(c);camera.position.copy(c).add(new T.Vector3(h*.65,h*.25,h*1.65));camera.near=Math.max(.001,h/1000);camera.far=Math.max(100,h*50);camera.updateProjectionMatrix();controls.update();refresh();renderLibrary();buildSecond();updateModelState();}
+function resetPeople(){invalidateLiveJobs();slots.reset();secondVisible=false;secondLost=true;secondQ=null;secondLast=secondWorld=null;secondRig?.resetTracking();visibility();$('peopleStatus').textContent='0 / '+personCount+' Personen';}
+function setRig(obj,ref){invalidateLiveJobs();displayMotion=null;if(!getBones(obj).length)throw Error('Das GLB enthält keine Bones.');if(root){if(frames.length)saveClip(false);removeSecond();scene.remove(root,helper);helper.dispose();root.traverse(o=>{if(o.isMesh){o.geometry?.dispose();for(const m of Array.isArray(o.material)?o.material:[o.material])m?.dispose()}})}root=obj;reference=ref;if(!root.userData.realPlayer){$('bones').checked=true;$('mesh').checked=false;$('viewMode').value='skeleton';}scene.add(root);rig=new Rig(root);rig.neutralStance();helper=new T.SkeletonHelper(root);helper.material.depthTest=false;helper.renderOrder=10;scene.add(helper);frames=[];undo=[];activeClipId=null;invalidatePreview();idx=ip=op=0;playing=false;mapping();visibility();const box=new T.Box3().setFromObject(root),size=box.getSize(new T.Vector3()),c=box.getCenter(new T.Vector3()),h=Math.max(size.x,size.y,size.z,.5);controls.target.copy(c);camera.position.copy(c).add(new T.Vector3(h*.65,h*.25,h*1.65));camera.near=Math.max(.001,h/1000);camera.far=Math.max(100,h*50);camera.updateProjectionMatrix();controls.update();refresh();renderLibrary();buildSecond();updateModelState();}
 function guard(){if(record||scanning||busy)throw Error('Aufnahme oder Analyse zuerst stoppen.');}
 function editGuard(){guard();if(!frames.length)throw Error('Kein Take vorhanden.');playing=false;live=false;}
 function stash(){invalidatePreview();undo.push({frames:structuredClone(frames),fps,idx,ip,op,activeClipId,editSmooth,takeName:$('name').value,loop:$('loop').checked});if(undo.length>8)undo.shift();}
 function newTake(handsFree=false){secondFrames=[];secondQ=null;if(frames.length){saveClip(false);stash();}activeClipId=null;frames=[];invalidatePreview();$('name').value='Take_'+String(++clipSerial).padStart(3,'0');fps=Number($('fps').value);idx=ip=op=0;drops=0;lastSlot=-1;rig.resetTracking(true);resetCaptureState();refresh();return true;}
-function show(){live=false;visibility();updateLiveUI();if(frames[idx])rig.apply(previewFrame(idx).q);refresh();}
+function show(){invalidateLiveJobs();live=false;visibility();updateLiveUI();if(frames[idx])rig.apply(previewFrame(idx).q);refresh();}
 click('genericRig',()=>{guard();setRig(referenceRig(),true)});
 click('reference',()=>{guard();setRig(kreiskickerRig(),false)});
 change('rigFile',async e=>{try{await importPlayer(e.target.files[0]);}finally{e.target.value=''}});
@@ -87,8 +89,8 @@ change('peopleMode',async()=>{if(record||scanning||busy){$('peopleMode').value=S
 function mirror(){const t=$('mirror').checked?'scaleX(-1)':'';video.style.transform=t;canvas.style.transform=t;}$('mirror').onchange=mirror;mirror();
 $('conf').oninput=()=>$('confV').value=$('conf').value;$('smooth').oninput=()=>$('smoothV').value=$('smooth').value;
 async function init(){const model=$('model').value,key=model+':'+personCount;if(pose&&key===modelKey)return;if(initPromise)return initPromise;initPromise=(async()=>{status('KI-Modell lädt …');vision=await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/vision_bundle.mjs');const fs=await vision.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/wasm');const opts={baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_'+model+'/float16/1/pose_landmarker_'+model+'.task',delegate:'GPU'},runningMode:'VIDEO',numPoses:personCount,minPoseDetectionConfidence:.45,minPosePresenceConfidence:.45,minTrackingConfidence:.5};let next;try{next=await vision.PoseLandmarker.createFromOptions(fs,opts)}catch(e){status('GPU nicht verfügbar; CPU-Fallback …');opts.baseOptions.delegate='CPU';next=await vision.PoseLandmarker.createFromOptions(fs,opts)}pose?.close();pose=next;modelKey=key;stamp=0;handDetector?.close();handDetector=null;handCache=null;handStamp=-Infinity;try{const options={baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:'GPU'},runningMode:'IMAGE',numHands:1,minHandDetectionConfidence:.45,minHandPresenceConfidence:.45,minTrackingConfidence:.5};try{handDetector=await vision.HandLandmarker.createFromOptions(fs,options)}catch{options.baseOptions.delegate='CPU';handDetector=await vision.HandLandmarker.createFromOptions(fs,options)}$('handAIState').textContent='21 Punkte pro Hand • bereit';}catch(e){$('handAIState').textContent='Hand-KI nicht verfügbar • Körper-Fallback';console.warn(e);}status('KI bereit • bis zu '+personCount+' Personen');})();try{await initPromise}finally{initPromise=null}}
-function resetCaptureState(){handCache=null;handStamp=-Infinity;displayMotion=null;lastProcessedSerial=-1;liveFrameSerial=0;lastDetect=0;lastPoseTime=null;lostTime=0;trackingLost=false;calibrationSamples=[];detectCost=0;rateAvg=0;quality=0;lastWorld=null;lastLandmarks=null;}
-function stopSource(){if(record)endTake();resetPeople();sourceGeneration++;if(frameCallback!==null&&video.cancelVideoFrameCallback)video.cancelVideoFrameCallback(frameCallback);frameCallback=null;resetCaptureState();record=false;playing=false;live=false;source='';stream?.getTracks().forEach(t=>t.stop());stream=null;video.pause();video.srcObject=null;video.removeAttribute('src');video.load();if(url)URL.revokeObjectURL(url);url=null;lastTime=-1;lastWorld=null;lastLandmarks=null;rig.resetTracking();ctx.clearRect(0,0,canvas.width,canvas.height);$('tracking').textContent='OFFLINE';$('quality').textContent='0%';captureDiagnostics(null,null);updateLiveUI();}
+function resetCaptureState(){invalidateLiveJobs();cropSchedule.reset();handCache=null;handStamp=-Infinity;displayMotion=null;lastProcessedSerial=-1;liveFrameSerial=0;lastDetect=0;lastPoseTime=null;lostTime=0;trackingLost=false;calibrationSamples=[];detectCost=0;rateAvg=0;quality=0;lastWorld=null;lastLandmarks=null;}
+function stopSource(){if(record)endTake();closeLiveWorker();resetPeople();sourceGeneration++;if(frameCallback!==null&&video.cancelVideoFrameCallback)video.cancelVideoFrameCallback(frameCallback);frameCallback=null;resetCaptureState();record=false;playing=false;live=false;source='';stream?.getTracks().forEach(t=>t.stop());stream=null;video.pause();video.srcObject=null;video.removeAttribute('src');video.load();if(url)URL.revokeObjectURL(url);url=null;lastTime=-1;lastWorld=null;lastLandmarks=null;rig.resetTracking();ctx.clearRect(0,0,canvas.width,canvas.height);$('tracking').textContent='OFFLINE';$('quality').textContent='0%';captureDiagnostics(null,null);updateLiveUI();}
 function scheduleVideoFrames(){
  if(!hasVideoFrames||frameCallback!==null)return;
  const generation=sourceGeneration;
@@ -185,25 +187,24 @@ function captureDiagnostics(l,rigStats){
 // Hand AI on a crop around each tracked wrist (IMAGE mode): hands in full-body shots are too small for a full-frame pass.
 let handError='';const handCanvas=document.createElement('canvas');handCanvas.width=handCanvas.height=256;const handCtx=handCanvas.getContext('2d',{willReadFrequently:false});
 function detectHandCrops(people){
- const out={landmarks:[],worldLandmarks:[]},W=video.videoWidth,H=video.videoHeight;if(!W||!H)return out;
- for(const person of people){if(!person?.l)continue;for(const [w,e] of [[15,13],[16,14]]){const wr=person.l[w],el=person.l[e];if(Math.min(wr?.visibility??0,wr?.presence??1)<.3)continue;
-   const region=handCropRegion(wr,el,W,H);if(!region)continue;handCtx.fillStyle='#000';handCtx.fillRect(0,0,256,256);handCtx.drawImage(video,region.x,region.y,region.size,region.size,0,0,256,256);
-   const r=handDetector.detect(handCanvas);if(r?.landmarks?.length&&r.worldLandmarks?.[0]){out.landmarks.push(uncropHand(r.landmarks[0],region,W,H));out.worldLandmarks.push(r.worldLandmarks[0]);}}}
- return out;
+ const W=video.videoWidth,H=video.videoHeight;if(!W||!H)return {landmarks:[],worldLandmarks:[]};
+ const candidates=handCandidates(people,W,H,handCropRegion);
+ return cropSchedule.run(candidates,stamp,scanning?candidates.length:1,({region})=>{handCtx.fillStyle='#000';handCtx.fillRect(0,0,256,256);handCtx.drawImage(video,region.x,region.y,region.size,region.size,0,0,256,256);const r=handDetector.detect(handCanvas);return r?.landmarks?.[0]&&r.worldLandmarks?.[0]?{landmarks:uncropHand(r.landmarks[0],region,W,H),worldLandmarks:r.worldLandmarks[0]}:null;},W/H,280);
 }
-function detect(sampleTime=performance.now()/1000){
+function detect(sampleTime=performance.now()/1000,packet=null){
  if(!pose||video.readyState<2)return null;
  const dt=lastPoseTime===null?1/fps:clamp(sampleTime-lastPoseTime,1/120,.2);lastPoseTime=sampleTime;
  stamp=Math.max(stamp+dt*1000,performance.now());const begin=performance.now();
  const res=$('captureRes').value;
  const target=scanning||res==='high'?960:res==='low'?480:inferenceSize;
- let input=video;if(Math.max(video.videoWidth,video.videoHeight)>target&&inferenceCtx){const scale=target/Math.max(video.videoWidth,video.videoHeight),w=Math.max(2,Math.round(video.videoWidth*scale)),h=Math.max(2,Math.round(video.videoHeight*scale));if(inferenceCanvas.width!==w||inferenceCanvas.height!==h){inferenceCanvas.width=w;inferenceCanvas.height=h;}inferenceCtx.drawImage(video,0,0,w,h);input=inferenceCanvas;}
- const result=pose.detectForVideo(input,stamp);const cost=performance.now()-begin;detectCost=detectCost?detectCost*.85+cost*.15:cost;
- if(!scanning&&res==='auto'){if(detectCost>85)inferenceSize=480;else if(detectCost<28)inferenceSize=640;}
- $('inputRes').textContent=(input===video?video.videoWidth:input.width)+' × '+(input===video?video.videoHeight:input.height);
+ let input=video;if(!packet){if(Math.max(video.videoWidth,video.videoHeight)>target&&inferenceCtx){const scale=target/Math.max(video.videoWidth,video.videoHeight),w=Math.max(2,Math.round(video.videoWidth*scale)),h=Math.max(2,Math.round(video.videoHeight*scale));if(inferenceCanvas.width!==w||inferenceCanvas.height!==h){inferenceCanvas.width=w;inferenceCanvas.height=h;}inferenceCtx.drawImage(video,0,0,w,h);input=inferenceCanvas;}
+ }
+ const result=packet?.result||pose.detectForVideo(input,stamp);const cost=packet?.cost??(performance.now()-begin);detectCost=detectCost?detectCost*.85+cost*.15:cost;
+ if(!scanning&&res==='auto')inferenceSize=liveResolution(res,inferenceSize,detectCost);
+ $('inputRes').textContent=(packet?.width??(input===video?video.videoWidth:input.width))+' × '+(packet?.height??(input===video?video.videoHeight:input.height));
  const poses=result.landmarks.map((l,i)=>describePose(l,result.worldLandmarks[i])).filter(Boolean);
  const assigned=slots.assign(poses,stamp/1000,personCount),a=assigned[0],b=assigned[1];
- const handStart=performance.now();if(handDetector&&$('handAI').checked&&(scanning||stamp-handStamp>=Math.max(45,handCost*1.5))){try{handCache=detectHandCrops(assigned);handError='';handStamp=stamp;handCost=handCost*.7+(performance.now()-handStart)*.3;}catch(e){handCache=null;handError=String(e?.message||e);console.warn('Hand-KI',e);}}const handMatches=matchHands(assigned,$('handAI').checked&&stamp-handStamp<150?handCache:null,video.videoWidth/Math.max(1,video.videoHeight));rig.detailedHands=handMatches[0]||{};if(secondRig)secondRig.detailedHands=handMatches[1]||{};if(handDetector&&$('handAI').checked)$('handAIState').textContent=handError?'Hand-KI Fehler • Körper-Fallback':handMatches.reduce((n,h)=>n+Object.keys(h).length,0)+' Hände • 21 Punkte je Hand';detectCost=detectCost*.8+(performance.now()-begin)*.2;
+ const handStart=performance.now();if(packet){handCache=packet.handResult;handStamp=stamp;handError=packet.handReady?'':'Hand-KI nicht verfügbar';}else if(handDetector&&$('handAI').checked&&(scanning||stamp-handStamp>=Math.max(45,handCost*1.5))){try{handCache=detectHandCrops(assigned);handError='';handStamp=stamp;handCost=handCost*.7+(performance.now()-handStart)*.3;}catch(e){handCache=null;handError=String(e?.message||e);console.warn('Hand-KI',e);}}const handMatches=matchHands(assigned,$('handAI').checked&&stamp-handStamp<150?handCache:null,video.videoWidth/Math.max(1,video.videoHeight));rig.detailedHands=handMatches[0]||{};if(secondRig)secondRig.detailedHands=handMatches[1]||{};if(handDetector&&$('handAI').checked)$('handAIState').textContent=handError?'Hand-KI Fehler • Körper-Fallback':handMatches.reduce((n,h)=>n+Object.keys(h).length,0)+' Hände • 21 Punkte je Hand';if(!packet)detectCost=detectCost*.8+(performance.now()-begin)*.2;
  const l=a?.l,w=a?.w;overlay(l,b?.l);$('peopleStatus').textContent=assigned.filter(Boolean).length+' / '+personCount+' Personen';
  secondQ=null;secondQuality=0;
  if(secondRig&&personCount===2){
@@ -235,17 +236,17 @@ click('calibrate',calibrateLive);
 $('footLock').oninput=()=>{$('footLockValue').textContent=$('footLock').value+'%';};$('legAssist').oninput=()=>{$('legAssistValue').textContent=$('legAssist').value+'%';};for(const id of ['stanceAssist','uprightAssist','stanceWidth','wristAssist','motionPolish'])$(id).oninput=()=>{$(id+'Value').textContent=$(id).value+'%';};
 click('profile',()=>{const p=$('profileMode').value;const settings={sport:[.50,.25,30],balanced:[.55,.50,30],stable:[.65,.78,24]}[p];$('conf').value=settings[0];$('smooth').value=settings[1];$('fps').value=settings[2];$('confV').value=settings[0];$('smoothV').value=settings[1];status('Tracking-Profil '+p+' angewendet.')});
 function append(q,t){if(secondQ&&personCount===2&&secondFrames.length<36000&&(!secondFrames.length||t>secondFrames.at(-1).t))secondFrames.push({t,q:secondQ.map(x=>x.slice()),quality:secondQuality});if(frames.length>=36000){if(record)endTake();else if(scanning)cancel=true;status('Maximale Cliplänge erreicht. Aufnahme gespeichert.');return;}if(!q){drops++;return;}if(frames.length&&t<=frames.at(-1).t)return;frames.push({t,q:q.map(x=>x.slice()),quality});idx=op=frames.length-1;}
-function startTake(handsFree=false){guard();if(!source||!pose)throw Error('Kamera oder Video zuerst starten.');if(!newTake(handsFree))return;playing=false;live=true;record=true;recordStart=performance.now();updateLiveUI();if(source==='file')video.play().catch(e=>status(e.message));status('Aufnahme läuft …');}
+function startTake(handsFree=false){guard();invalidateLiveJobs();if(!source||!pose)throw Error('Kamera oder Video zuerst starten.');if(!newTake(handsFree))return;playing=false;live=true;record=true;recordStart=performance.now();updateLiveUI();if(source==='file')video.play().catch(e=>status(e.message));status('Aufnahme läuft …');}
 click('record',()=>startTake());
-function endTake(){if(!record)return;record=false;live=false;updateLiveUI();if(source==='file')video.pause();if(frames.length){const t=frames[0].t;frames.forEach(f=>f.t-=t);invalidatePreview();idx=0;show();saveClip(false);}saveSecondClip();secondVisible=false;visibility();status('Take gestoppt • '+frames.length+' Frames • '+clips.length+' Clips');}
+function endTake(){if(!record)return;invalidateLiveJobs();record=false;live=false;updateLiveUI();if(source==='file')video.pause();if(frames.length){const t=frames[0].t;frames.forEach(f=>f.t-=t);invalidatePreview();idx=0;show();saveClip(false);}saveSecondClip();secondVisible=false;visibility();status('Take gestoppt • '+frames.length+' Frames • '+clips.length+' Clips');}
 click('end',endTake);
-function resumeLive(){guard();displayMotion=null;if(!source)throw Error('Kamera zuerst aktivieren.');playing=false;live=true;lastTime=-1;lastPoseTime=null;rig.resetTracking(true);if(source==='file')video.play().catch(e=>status(e.message));updateLiveUI();}
+function resumeLive(){guard();invalidateLiveJobs();displayMotion=null;if(!source)throw Error('Kamera zuerst aktivieren.');playing=false;live=true;lastTime=-1;lastPoseTime=null;rig.resetTracking(true);if(source==='file')video.play().catch(e=>status(e.message));updateLiveUI();}
 click('live',resumeLive);
 function seekVideo(t){return new Promise((resolve,reject)=>{if(Math.abs(video.currentTime-t)<.0001&&video.readyState>=2){resolve();return;}const timer=setTimeout(()=>{video.removeEventListener('seeked',done);reject(Error('Video-Seeking Timeout.'))},6000);function done(){clearTimeout(timer);resolve()}video.addEventListener('seeked',done,{once:true});video.currentTime=t;})}
 click('scan',async()=>{guard();if(source!=='file'||!Number.isFinite(video.duration))throw Error('Zuerst ein lokales Video öffnen.');if(!newTake())return;scanning=true;cancel=false;live=false;playing=false;video.pause();try{const n=Math.ceil(video.duration*fps);if(n>36000)throw Error('Maximal 36.000 Frames pro Take. Video kürzen.');status('Frameanalyse läuft …');for(let i=0;i<n&&!cancel;i++){await seekVideo(Math.min(i/fps,Math.max(0,video.duration-.002)));append(detect(i/fps),i/fps);$('progress').value=(i+1)/n;if(i%5===0){refresh();await new Promise(r=>setTimeout(r,0))}}}finally{scanning=false;if(frames.length){const start=frames[0].t;frames.forEach(f=>f.t-=start);idx=0;show()}if(frames.length)saveClip(false);saveSecondClip();secondVisible=false;visibility();status((cancel?'Analyse abgebrochen':'Analyse fertig')+' • '+frames.length+' Frames');}});
 click('cancel',()=>{cancel=true});
 $('seek').oninput=()=>{if(record||scanning)return;playing=false;idx=Number($('seek').value);show()};tl.onclick=e=>{if(record||scanning||!frames.length)return;playing=false;idx=clamp(Math.round((e.offsetX-8)/Math.max(1,tl.clientWidth-16)*(frames.length-1)),0,frames.length-1);show()};
-function playTake(restart=false){editGuard();visibility();if(source==='file')video.pause();if(restart||idx>=op||idx<ip)idx=ip;playOffset=frames[idx].t;playStart=performance.now();playing=true;}
+function playTake(restart=false){invalidateLiveJobs();editGuard();visibility();if(source==='file')video.pause();if(restart||idx>=op||idx<ip)idx=ip;playOffset=frames[idx].t;playStart=performance.now();playing=true;}
 click('play',()=>playTake());
 click('pause',()=>{playing=false;live=false});click('prev',()=>{editGuard();idx=Math.max(0,idx-1);show()});click('next',()=>{editGuard();idx=Math.min(frames.length-1,idx+1);show()});click('in',()=>{editGuard();ip=Math.min(idx,op);refresh()});click('out',()=>{editGuard();op=Math.max(idx,ip);refresh()});
 function normalize(){invalidatePreview();const t=frames[0]?.t||0;frames.forEach(f=>f.t-=t);idx=ip=0;op=Math.max(0,frames.length-1);show()}
@@ -266,7 +267,77 @@ async function exportAnimations(list,filename){
 }
 click('glb',async()=>{editGuard();const f=frames.slice(ip,op+1),t=f[0].t;await exportAnimations([{name:name(),fps,smooth:editSmooth,frames:f.map(x=>({...x,t:x.t-t}))}],name());});
 click('bvh',()=>{if(!reference||roles.some(r=>rig.map[r]?.name!=='mixamorig:'+r))throw Error('BVH ist nur für das optionale Mixamo-Referenzrig verfügbar. Original-Kreiskicker bitte als GLB oder JSON exportieren.');const f=selection(),order=[],map=rig.map;function joint(role,depth){const b=map[role],pad='  '.repeat(depth),child=spec.filter(x=>x[1]===role).map(x=>x[0]),p=b.position;order.push(role);let s=pad+(depth?'JOINT ':'ROOT ')+role+'\n'+pad+'{\n'+pad+'  OFFSET '+(depth?p.x*100:0)+' '+(depth?p.y*100:0)+' '+(depth?p.z*100:0)+'\n'+pad+'  CHANNELS '+(depth?'3 Xrotation Yrotation Zrotation':'6 Xposition Yposition Zposition Xrotation Yrotation Zrotation')+'\n';for(const c of child)s+=joint(c,depth+1);if(!child.length)s+=pad+'  End Site\n'+pad+'  {\n'+pad+'    OFFSET 0 5 0\n'+pad+'  }\n';return s+pad+'}\n'}let out='HIERARCHY\n'+joint('Hips',0),n=Math.max(1,Math.round(f.at(-1).t*fps)+1),j=0;out+='MOTION\nFrames: '+n+'\nFrame Time: '+1/fps+'\n';for(let i=0;i<n;i++){const t=i/fps;while(j+1<f.length&&f[j+1].t<t)j++;const a=f[j],b=f[Math.min(j+1,f.length-1)],q=mixFrame(a.q,b.q,clamp((t-a.t)/Math.max(1e-8,b.t-a.t),0,1)),v=[0,map.Hips.position.y*100,0];for(const r of order){const e=new T.Euler().setFromQuaternion(new T.Quaternion().fromArray(q[rig.bones.indexOf(map[r])]),'XYZ');v.push(...[e.x,e.y,e.z].map(T.MathUtils.radToDeg))}out+=v.map(x=>x.toFixed(5)).join(' ')+'\n'}download(out,'.bvh','text/plain');status('BVH exportiert.')});
-function tick(now){requestAnimationFrame(tick);if(playing&&frames.length){const t=playOffset+(now-playStart)/1000;if(t>=frames[op].t){idx=op;if($('loop').checked&&op>ip){idx=ip;playOffset=frames[ip].t;playStart=now}else playing=false;show()}else{while(idx<op&&frames[idx+1].t<=t)idx++;const a=previewFrame(idx),b=previewFrame(Math.min(idx+1,op)),gap=b.t-a.t;rig.apply(mixFrame(a.q,b.q,gap>.30?0:clamp((t-a.t)/Math.max(1e-8,gap),0,1)));refresh()}}if(live&&!playing&&!scanning&&!busy&&source&&pose&&video.readyState>=2&&(liveFrameSerial!==lastProcessedSerial||video.currentTime!==lastTime)&&now-lastDetect>=Math.max(1000/Number($('fps').value)*.80,detectCost*1.04)){const dt=now-lastDetect;lastDetect=now;const newVideoFrame=liveFrameSerial!==lastProcessedSerial;lastProcessedSerial=liveFrameSerial;if(lastTime>=0&&(video.currentTime<lastTime||video.currentTime-lastTime>.75)){rig.resetTracking(true);lastPoseTime=null;calibrationSamples=[];}lastTime=video.currentTime;try{const before=rig.snapshot(),beforeB=secondVisible&&secondRig?secondRig.snapshot():null;const q=detect(hasVideoFrames&&newVideoFrame?liveMediaTime:video.currentTime);displayMotion={from:before,to:q,fromB:beforeB,toB:secondQ,at:performance.now(),span:clamp((dt||33)*.85,18,120)};const rate=1000/Math.max(1,dt);rateAvg=rateAvg?rateAvg*.8+rate*.2:rate;$('rate').textContent=Math.round(rateAvg)+' FPS';if(record){const slot=Math.floor((now-recordStart)*fps/1000);if(slot>lastSlot){if(lastSlot>=0)drops+=Math.max(0,slot-lastSlot-1);lastSlot=slot;append(q,slot/fps);refresh()}}}catch(e){if(record)endTake();live=false;status('Trackingfehler: '+e.message)}}if(record&&source==='file'&&video.ended){endTake();status('Videoaufnahme beendet und gespeichert.');}updateLiveUI();if(now-lastRendered>=1000/60-1){lastRendered=now;if(live&&!playing&&!scanning&&!busy&&displayMotion){const m=displayMotion,t=clamp((performance.now()-m.at)/m.span,0,1),u=t*t*(3-2*t);if(m.to)rig.apply(mixFrame(m.from,m.to,u));if(secondRig&&secondVisible&&m.toB&&m.fromB)secondRig.apply(mixFrame(m.fromB,m.toB,u));}controls.update();renderer.render(scene,camera)}}
+// Live inference never queues more than one camera frame. Rendering has its own cadence.
+function invalidateLiveJobs(){liveEpoch++;displayMotion=null;}
+function closeLiveWorker(){clearTimeout(workerTimer);liveWorker?.terminate();liveWorker=null;workerReady=false;workerPending=null;workerKey='';invalidateLiveJobs();}
+function workerFailure(message){
+ const failed=workerKey;closeLiveWorker();workerFailedKey=failed;$('engineState').textContent='Kompatibilitätsmodus • reduzierte KI-Last';console.warn('Live worker:',message);
+}
+function ensureLiveWorker(){
+ const key=$('model').value+':'+personCount;if(workerKey===key&&liveWorker)return;if(workerFailedKey===key)return;
+ closeLiveWorker();workerKey=key;
+ if(typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined'||typeof createImageBitmap!=='function'){workerFailure('Worker/OffscreenCanvas nicht verfügbar');return;}
+ try{
+ const w=new Worker('./tracking-worker.js?v=3.2.1');liveWorker=w;$('engineState').textContent='Separater KI-Thread startet …';
+ workerTimer=setTimeout(()=>{if(liveWorker===w&&!workerReady)workerFailure('Initialisierung Timeout');},20000);
+ w.onerror=e=>{if(liveWorker===w)workerFailure(e.message||'Worker-Fehler');};
+ w.onmessage=e=>{if(liveWorker!==w)return;const m=e.data;
+ if(m.type==='ready'){clearTimeout(workerTimer);workerReady=true;$('engineState').textContent='KI-Thread getrennt • Live-Ansicht';return;}
+ if(m.type==='error'){workerFailure(m.message);return;}
+ if(m.type!=='frame'||m.id!==workerPending?.id)return;const job=workerPending;workerPending=null;clearTimeout(workerTimer);
+ if(job.epoch!==liveEpoch||!live||playing||scanning||busy||!source)return;
+ try{acceptLive(job,m);}catch(e){workerFailure(e.message);}
+ };
+ w.postMessage({type:'init',model:$('model').value,people:personCount});
+ }catch(e){workerFailure(e.message);}
+}
+function currentJob(now){
+ const newVideoFrame=liveFrameSerial!==lastProcessedSerial,dt=lastDetect?now-lastDetect:1000/30;
+ lastDetect=now;lastProcessedSerial=liveFrameSerial;
+ if(lastTime>=0&&(video.currentTime<lastTime||video.currentTime-lastTime>.75)){rig.resetTracking(true);secondRig?.resetTracking(true);lastPoseTime=null;calibrationSamples=[];displayMotion=null;cropSchedule.reset();}
+ lastTime=video.currentTime;
+ return {id:++workerId,epoch:liveEpoch,at:now,dt,sampleTime:hasVideoFrames&&newVideoFrame?liveMediaTime:video.currentTime};
+}
+function acceptLive(job,packet=null){
+ const before=rig.snapshot(),beforeB=secondVisible&&secondRig?secondRig.snapshot():null;
+ const q=detect(job.sampleTime,packet);
+ // Keep the solver's internal last pose intact, but immediately restore the rendered pose.
+ displayMotion={from:before,to:q,fromB:beforeB,toB:secondQ,at:performance.now(),span:clamp(job.dt,24,180)};
+ if(q)rig.apply(before);if(secondRig&&beforeB&&secondQ)secondRig.apply(beforeB);
+ const rate=1000/Math.max(1,job.dt);rateAvg=rateAvg?rateAvg*.8+rate*.2:rate;
+ if(record&&job.at>=recordStart){const slot=Math.floor((job.at-recordStart)*fps/1000);if(slot>lastSlot){if(lastSlot>=0)drops+=Math.max(0,slot-lastSlot-1);lastSlot=slot;append(q,slot/fps);if(job.at-lastTimeline>120){lastTimeline=job.at;refresh();}}}
+}
+function scheduleLive(now){
+ if(!live||playing||scanning||busy||!source||!pose||video.readyState<2||workerPending||fallbackPending)return;
+ if(liveFrameSerial===lastProcessedSerial&&video.currentTime===lastTime)return;
+ ensureLiveWorker();
+ const period=workerReady?Math.max(1000/Number($('fps').value),detectCost*.90):Math.max(1000/Math.min(24,Number($('fps').value)),detectCost*1.35);
+ if(now-lastDetect<period)return;
+ const job=currentJob(now);
+ if(workerReady&&liveWorker){
+   const w=liveWorker;workerPending=job;workerTimer=setTimeout(()=>{if(workerPending===job)workerFailure('KI-Frame Timeout');},4000);
+   createImageBitmap(video).then(bitmap=>{if(w!==liveWorker||workerPending!==job||job.epoch!==liveEpoch){bitmap.close();if(workerPending===job){workerPending=null;clearTimeout(workerTimer);}return;}
+     w.postMessage({type:'frame',id:job.id,bitmap,stamp:job.at,target:liveResolution($('captureRes').value,inferenceSize,detectCost),handAI:$('handAI').checked,people:personCount},[bitmap]);
+   }).catch(e=>{if(w===liveWorker)workerFailure(e.message);});
+ }else{
+   // Safari/older browsers: process one hand crop per frame, after allowing the renderer to paint.
+   fallbackPending=true;setTimeout(()=>{fallbackPending=false;if(job.epoch!==liveEpoch||!live||playing||scanning||busy||!source)return;try{acceptLive(job);}catch(e){if(record)endTake();live=false;status('Trackingfehler: '+e.message);}},0);
+ }
+}
+function tick(now){
+ requestAnimationFrame(tick);
+ if(playing&&frames.length){const t=playOffset+(now-playStart)/1000;if(t>=frames[op].t){idx=op;if($('loop').checked&&op>ip){idx=ip;playOffset=frames[ip].t;playStart=now}else playing=false;show()}else{while(idx<op&&frames[idx+1].t<=t)idx++;const a=previewFrame(idx),b=previewFrame(Math.min(idx+1,op)),gap=b.t-a.t;rig.apply(mixFrame(a.q,b.q,gap>.30?0:clamp((t-a.t)/Math.max(1e-8,gap),0,1)));if(now-lastTimeline>100){lastTimeline=now;refresh()}}}
+ if(record&&source==='file'&&video.ended){endTake();status('Videoaufnahme beendet und gespeichert.');}
+ updateLiveUI();
+ if(now-lastRendered>=1000/60-1){
+   const d=now-lastRendered;lastRendered=now;if(d>0&&d<1000){const r=1000/d;previewRate=previewRate?previewRate*.9+r*.1:r;}
+   if(live&&!playing&&!scanning&&!busy&&displayMotion){const m=displayMotion,u=previewWeight(performance.now()-m.at,m.span);if(m.to)rig.apply(mixFrame(m.from,m.to,u));if(secondRig&&secondVisible&&m.toB&&m.fromB)secondRig.apply(mixFrame(m.fromB,m.toB,u));}
+   controls.update();renderer.render(scene,camera);
+ }
+ if(now-lastStats>500){lastStats=now;$('rate').textContent=Math.round(previewRate)+' View FPS';$('perfInfo').textContent=Math.round(rateAvg)+' KI FPS · '+Math.round(detectCost)+' ms Inferenz';}
+ scheduleLive(now);
+}
+
 window.addEventListener('pagehide',()=>{if(source==='camera')stopSource()});document.addEventListener('visibilitychange',()=>{if(!document.hidden){lastTime=-1;lastPoseTime=null;rig.resetTracking(true);if(source==='camera'&&video.paused)video.play().catch(e=>status(e.message));}});setRig(kreiskickerRig(),false);setView('skeleton');syncSmooth();updateLiveUI();status('Kreiskicker Original-Rig • 49 Bones • Live-Kamera starten');
 if(libraryDb){try{const saved=await readPlayerModel(libraryDb);if(saved?.bytes){const obj=await parsePlayer(saved.bytes,saved.name);setRig(obj,false);setView('model');updateModelState();$('modelState').textContent+=' • lokal wiederhergestellt';status('Gespeichertes Spielermodell wiederhergestellt.');}}catch(e){status('Modell konnte nicht wiederhergestellt werden: '+(e.message||e));}}refreshCameras();mediaDevices?.addEventListener?.('devicechange',()=>refreshCameras());requestAnimationFrame(tick);
 if(window.cameraBoot){window.cameraBoot.connect(s=>startCamera(s).catch(e=>{status(e.message||String(e));cameraInfo(e.message||String(e));}));}

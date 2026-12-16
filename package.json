@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node tests/rig.test.mjs && node tests/voice.test.mjs && node tests/keyboard.test.mjs && node tests/clips.test.mjs && node tests/storage.test.mjs && node tests/dual.test.mjs && node tests/tracking.test.mjs"
+    "test": "node tests/rig.test.mjs && node tests/voice.test.mjs && node tests/keyboard.test.mjs && node tests/clips.test.mjs && node tests/storage.test.mjs && node tests/dual.test.mjs && node tests/tracking.test.mjs && node tests/performance.test.mjs"
   },
   "dependencies": {
     "three": "0.169.0"

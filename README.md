@@ -120,3 +120,6 @@ Adaptiver Quaternion-Filter nach dem gesamten Retargeting einschließlich Knie-I
 - Standbreite wird relativ zur Beckenmitte und Beinlänge übertragen (vorher zu eng, weil MediaPipe-Hüftpunkte weiter auseinander liegen als die Rig-Hüftgelenke).
 - Nicht erkannte Beine gehen weich in die neutrale Standpose, Füße ohne Ferse/Zehen bleiben flach am Boden.
 - Die Bild-Korrektur der Beine drückt die Tiefe (Knie nach vorn) nicht mehr flach; gebeugte Knie bleiben gebeugt, solange nicht beide Füße belastet am Boden stehen.
+
+## Alpha 3.2.1 — Smooth Live View
+Live-Tracking versucht einen separaten Web Worker mit OffscreenCanvas und den unveränderten Pose-/Handmodellen. Ein einziges ausstehendes Kamerabild, keine Warteschlange; Rendering unabhängig bis zur Bildschirmrate, lineare zeitbasierte Interpolation, geringere Retina-Renderlast, gedrosselte Timeline-Aktualisierung. Auto-Auflösung passt sich der gemessenen Inferenzdauer an. Bei Worker-Fehlern automatischer Kompatibilitätsmodus mit abwechselnden Hand-Ausschnitten (ein Crop pro Live-Frame; Video-Frameanalyse weiterhin alle Crops), begrenzter Cache und UI-Thread-Pacing. View-FPS und KI-FPS getrennt angezeigt. Die Worker-Kompatibilität und reale FPS auf dem Mac sind noch nicht praktisch verifiziert; keine garantierten 60 FPS.
