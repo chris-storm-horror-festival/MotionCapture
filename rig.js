@@ -245,6 +245,19 @@ export function limitWrist(q,rest,axis,maxSwing=1.30,maxTwist=1.75){
  const signed=2*Math.atan2(twist.x*n.x+twist.y*n.y+twist.z*n.z,twist.w);
  return bounded.multiply(Q().setFromAxisAngle(n,T.MathUtils.clamp(signed,-maxTwist,maxTwist))).multiply(rest).normalize();
 }
+// Align a segment with a two-axis anatomical frame. Using the fixed rest frame
+// prevents twist accumulation even when the previous IK orientation was wrong.
+export function segmentOrientation(restDirection,restAcross,direction,across,restWorld){
+ const frame=(d,a)=>{const y=d.clone().normalize(),x=a.clone().addScaledVector(y,-a.dot(y));if(y.lengthSq()<.5||x.lengthSq()<1e-8)return null;return basis(x,y);};
+ const source=frame(restDirection,restAcross),target=frame(direction,across);
+ return source&&target?target.multiply(source.invert()).multiply(restWorld).normalize():null;
+}
+export function anatomicalKneeAcross(hip,knee,ankle,lateral,standing=0){
+ const upper=knee.clone().sub(hip),lower=ankle.clone().sub(knee);
+ const n=upper.clone().cross(lower);if(n.lengthSq()<1e-8)return lateral.clone().normalize();
+ n.normalize();if(n.dot(lateral)<0)n.negate();
+ return n.lerp(lateral.clone().normalize(),T.MathUtils.clamp(standing,.15,1)).normalize();
+}
 const primary={Hips:'Spine',Spine:'Spine1',Spine1:'Spine2',Spine2:'Neck',Neck:'Head',Head:'HeadTop_End'};
 for(const s of ['Left','Right'])for(const [a,b] of [['Shoulder','Arm'],['Arm','ForeArm'],['ForeArm','Hand'],['Hand','HandEnd'],['UpLeg','Leg'],['Leg','Foot'],['Foot','ToeBase'],['ToeBase','Toe_End']])primary[s+a]=s+b;
 const core=[11,12,23,24];
@@ -376,10 +389,12 @@ export class Rig{
    this.standBlend=force||this.standBlend===null?measuredStand:T.MathUtils.lerp(this.standBlend,measuredStand,1-Math.exp(-dt*(measuredStand<this.standBlend?22:7)));
    const stand=Math.min(this.standBlend,measuredStand+.12);this.stanceMetrics.standing=stand;
    const targetWidth=hipWidth*this.minStance;
-   const aim=(bone,from,to)=>{
+   const restLateral=this.rest.get(left).wp.clone().sub(this.rest.get(right).wp).normalize();
+   const aim=(bone,child,from,to,across)=>{
      if(from.lengthSq()<1e-10||to.lengthSq()<1e-10)return;
-     const world=Q().setFromUnitVectors(from.normalize(),to.normalize()).multiply(bone.getWorldQuaternion(Q()));
-     bone.quaternion.copy((bone.parent?.getWorldQuaternion(Q())||Q()).invert().multiply(world)).normalize();
+     const r=this.rest.get(bone),end=this.rest.get(child),world=r&&end?segmentOrientation(end.wp.clone().sub(r.wp),restLateral,to,across,r.wq):null;
+     const target=world||Q().setFromUnitVectors(from.normalize(),to.normalize()).multiply(bone.getWorldQuaternion(Q()));
+     bone.quaternion.copy((bone.parent?.getWorldQuaternion(Q())||Q()).invert().multiply(target)).normalize();
      bone.updateWorldMatrix(false,true);
    };
    for(const [side,i] of [['Left',0],['Right',1]]){
@@ -400,13 +415,13 @@ export class Rig{
      if(target.y<h.y-avatar*.3){const other=p[28-i],lowest=Math.min(p[27+i].y,other.y),grounded=conf[28-i]>=threshold?1-T.MathUtils.smoothstep((p[27+i].y-lowest)/Math.max(.05,human),.035,.11):1;
        const floor=this.rest.get(foot).wp.y,dx=target.x-h.x,dz=target.z-h.z;const bend=h.y-Math.sqrt(Math.max(0,reachGoal*reachGoal-dx*dx-dz*dz));
        target.y=T.MathUtils.lerp(target.y,T.MathUtils.lerp(bend,Math.max(floor,h.y-avatar*.996),grounded*stand),strength);}
-     if(target.distanceTo(a)<avatar*.008)continue;
      const observedPole=p[25+i].clone().sub(p[23+i]);const direction=p[27+i].clone().sub(p[23+i]).normalize();observedPole.addScaledVector(direction,-observedPole.dot(direction));
      let pole=observedPole.lengthSq()<1e-6?forward.clone():observedPole.normalize().lerp(forward,stand*stand).normalize();
      if(stand>.45&&pole.dot(forward)<.15)pole.lerp(forward,.85).normalize();
      const sol=solveLegIK(h,k,a,target,pole);if(!sol)continue;
-     aim(hip,k.clone().sub(h),sol.knee.clone().sub(h));
-     const k2=knee.getWorldPosition(v());aim(knee,foot.getWorldPosition(v()).sub(k2),sol.ankle.clone().sub(k2));
+     const across=anatomicalKneeAcross(h,sol.knee,sol.ankle,lateral,stand);
+     aim(hip,knee,k.clone().sub(h),sol.knee.clone().sub(h),across);
+     const k2=knee.getWorldPosition(v());aim(knee,foot,foot.getWorldPosition(v()).sub(k2),sol.ankle.clone().sub(k2),across);
      foot.quaternion.copy((foot.parent?.getWorldQuaternion(Q())||Q()).invert().multiply(fq)).normalize();foot.updateWorldMatrix(false,true);
    }
    if(this.map.LeftFoot&&this.map.RightFoot)this.stanceMetrics.width=this.map.LeftFoot.getWorldPosition(v()).distanceTo(this.map.RightFoot.getWorldPosition(v()));
@@ -596,7 +611,7 @@ export class Rig{
            const heel=p[29+sideIndex],ankle=p[27+sideIndex];across=ankle.clone().sub(heel);rollQuality=Math.min(conf[29+sideIndex],conf[27+sideIndex],quality);
            if(restUp)restAcross=restUp.clone().applyQuaternion(r.wq.clone().invert());
          }
-         if(leg&&/^(Left|Right)(UpLeg|Leg)$/.test(role)&&leg.plane&&leg.restPlane){
+         if(leg&&/^(Left|Right)(UpLeg|Leg)$/.test(role)&&leg.plane&&leg.restPlane&&this.stanceStrength<.01){
            across=leg.plane.clone();restAcross=leg.restPlane.clone().applyQuaternion(r.wq.clone().invert());rollQuality=leg.lq;
          }
          if(across&&restAcross&&rollQuality>=threshold){
