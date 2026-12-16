@@ -26,8 +26,19 @@ export function regularizeFrames(frames,fps){
 }
 export function validFrames(frames,count){return Array.isArray(frames)&&frames.length>0&&frames.length<=36000&&frames.every((f,i)=>Number.isFinite(f.t)&&f.t>=0&&(!i||f.t>frames[i-1].t)&&Array.isArray(f.q)&&f.q.length===count&&f.q.every(q=>Array.isArray(q)&&q.length===4&&q.every(Number.isFinite)&&Math.hypot(...q)>.01));}
 export function uniqueClipName(label,used){let base=String(label||'Kreiskicker_Take').trim().replace(/[^a-zA-Z0-9_-]/g,'_').slice(0,80)||'Kreiskicker_Take',name=base,n=2;while(used.has(name))name=base+'_'+n++;used.add(name);return name;}
+// Limit abrupt joint jumps after resampling without modifying the saved take.
+export function stabilizeExportFrames(frames,bones){
+ if(frames.length<2)return frames;
+ const role=b=>String(b.name||'').replace(/^.*[:|]/,'').replace(/^mixamorig\d*/i,'');
+ const caps=bones.map(b=>/Hand$/i.test(role(b))?9:/Hips|Spine/i.test(role(b))?8:/Foot$|Leg$/i.test(role(b))?12:16);
+ const out=[{...frames[0],q:frames[0].q.map(q=>new Quaternion().fromArray(q).normalize().toArray())}];
+ for(let i=1;i<frames.length;i++){
+ const frame=frames[i],prev=out[i-1],dt=Math.max(1/240,frame.t-prev.t);
+ out.push({...frame,q:frame.q.map((values,j)=>{const a=new Quaternion().fromArray(prev.q[j]),b=new Quaternion().fromArray(values).normalize(),angle=a.angleTo(b);return a.slerp(b,Math.min(1,caps[j]*dt/Math.max(angle,1e-8))).normalize().toArray();})});
+ }return out;
+}
 export function makeAnimation(clip,bones,used){
- const f=regularizeFrames(smoothFrames(clip.frames,clip.smooth,clip.fps),clip.fps),times=f.map(x=>x.t);
+ const f=stabilizeExportFrames(regularizeFrames(smoothFrames(clip.frames,clip.smooth,clip.fps),clip.fps),bones),times=f.map(x=>x.t);
  const tracks=bones.map((b,i)=>new QuaternionKeyframeTrack(b.uuid+'.quaternion',times,f.flatMap(x=>x.q[i])));
  for(const track of tracks)for(let i=4;i<track.values.length;i+=4){let dot=0;for(let j=0;j<4;j++)dot+=track.values[i+j]*track.values[i-4+j];if(dot<0)for(let j=0;j<4;j++)track.values[i+j]*=-1;}
  return new AnimationClip(uniqueClipName(clip.name,used),Math.max(1/clip.fps,times.at(-1)),tracks);

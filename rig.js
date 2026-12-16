@@ -224,6 +224,27 @@ export function neutralPoseKind(p){
  if(outward&&horizontal(left)>.26&&horizontal(right)>.26&&left.y<0&&right.y<0)return 'A';
  return 'Neutral';
 }
+// Separate shoulder lean from the pelvis in standing/sports capture.
+export function pelvisUp(up,right){
+ const x=right.clone().normalize(),vertical=v(0,1,0).addScaledVector(x,-x.y);
+ if(vertical.lengthSq()<.05)return v(0,1,0);
+ vertical.normalize();const u=up.clone().normalize();
+ if(u.y<.15)return vertical;
+ return vertical.lerp(u,.22).normalize();
+}
+// Constrain wrist flexion independently of pronation (shared by the forearm).
+export function limitWrist(q,rest,axis,maxSwing=1.30,maxTwist=1.75){
+ if(!axis||axis.lengthSq()<.5)return q.clone();
+ const n=axis.clone().normalize(),delta=q.clone().multiply(rest.clone().invert()).normalize();
+ if(delta.w<0)delta.set(-delta.x,-delta.y,-delta.z,-delta.w);
+ const projection=delta.x*n.x+delta.y*n.y+delta.z*n.z;
+ const twist=Q().set(n.x*projection,n.y*projection,n.z*projection,delta.w);
+ if(twist.lengthSq()<1e-10)twist.identity();else twist.normalize();
+ const swing=delta.clone().multiply(twist.clone().invert()),angle=Q().angleTo(swing);
+ const bounded=angle>maxSwing?Q().slerp(swing,maxSwing/angle):swing;
+ const signed=2*Math.atan2(twist.x*n.x+twist.y*n.y+twist.z*n.z,twist.w);
+ return bounded.multiply(Q().setFromAxisAngle(n,T.MathUtils.clamp(signed,-maxTwist,maxTwist))).multiply(rest).normalize();
+}
 const primary={Hips:'Spine',Spine:'Spine1',Spine1:'Spine2',Spine2:'Neck',Neck:'Head',Head:'HeadTop_End'};
 for(const s of ['Left','Right'])for(const [a,b] of [['Shoulder','Arm'],['Arm','ForeArm'],['ForeArm','Hand'],['Hand','HandEnd'],['UpLeg','Leg'],['Leg','Foot'],['Foot','ToeBase'],['ToeBase','Toe_End']])primary[s+a]=s+b;
 const core=[11,12,23,24];
@@ -381,7 +402,8 @@ export class Rig{
        target.y=T.MathUtils.lerp(target.y,T.MathUtils.lerp(bend,Math.max(floor,h.y-avatar*.996),grounded*stand),strength);}
      if(target.distanceTo(a)<avatar*.008)continue;
      const observedPole=p[25+i].clone().sub(p[23+i]);const direction=p[27+i].clone().sub(p[23+i]).normalize();observedPole.addScaledVector(direction,-observedPole.dot(direction));
-     const pole=observedPole.lengthSq()<1e-6?forward:observedPole.normalize().lerp(forward,stand*stand).normalize();
+     let pole=observedPole.lengthSq()<1e-6?forward.clone():observedPole.normalize().lerp(forward,stand*stand).normalize();
+     if(stand>.45&&pole.dot(forward)<.15)pole.lerp(forward,.85).normalize();
      const sol=solveLegIK(h,k,a,target,pole);if(!sol)continue;
      aim(hip,k.clone().sub(h),sol.knee.clone().sub(h));
      const k2=knee.getWorldPosition(v());aim(knee,foot.getWorldPosition(v()).sub(k2),sol.ankle.clone().sub(k2));
@@ -450,10 +472,11 @@ export class Rig{
    if(turn){this.turnAxis=turn;const blend=turn.agreeing?.85:.65;hipRight.lerp(turn.hip.clone().multiplyScalar(Math.max(.10,hipRight.length())),blend);chestRight.lerp(turn.chest.clone().multiplyScalar(Math.max(.15,chestRight.length())),blend);if(turn.agreeing){hipsQ=Math.max(hipsQ,turn.quality);chestQ=Math.max(chestQ,turn.quality);}else if(Math.max(hipsQ,chestQ)<coreLimit&&turn.quality>=.35){hipsQ=chestQ=Math.max(coreLimit+.04,turn.quality);}}
    else if(this.turnAxis&&Math.max(hipsQ,chestQ)<coreLimit){hipRight.copy(this.turnAxis.hip);chestRight.copy(this.turnAxis.chest);}
    if(hipsQ>=coreLimit&&chestQ>=coreLimit&&bodyUp.lengthSq()>.002)this.bodyUp=bodyUp.clone().normalize();
-   const stableUp=this.bodyUp||bodyUp,upAxis=hipsQ>=coreLimit?hipRight:chestRight;
+   const stableUp=(this.bodyUp||bodyUp).clone(),upAxis=hipsQ>=coreLimit?hipRight:chestRight;
+   if(stableUp.y<.10){stableUp.y=Math.max(.10,stableUp.y);stableUp.normalize();}
    const fixedUp=correctedTorsoUp(stableUp,upAxis,this.pitchBias,this.uprightStrength);
    this.stanceMetrics.pitch=T.MathUtils.radToDeg(torsoPitch(fixedUp,upAxis));
-   let hipsFrame=hipsQ>=coreLimit?basis(hipRight,fixedUp):null,chestFrame=chestQ>=coreLimit?basis(chestRight,fixedUp):null;
+   let hipsFrame=hipsQ>=coreLimit?basis(hipRight,pelvisUp(fixedUp,hipRight)):null,chestFrame=chestQ>=coreLimit?basis(chestRight,fixedUp):null;
    // Preserve the measured torso twist if only one torso pair remains visible.
    if(hipsFrame&&chestFrame)this.bodyOrientation={hip:hipsFrame.clone(),chest:chestFrame.clone()};
    else if(this.bodyOrientation){
@@ -605,8 +628,9 @@ export class Rig{
      this.wristMetrics[side+'Twist']=T.MathUtils.radToDeg(shareForearmTwist(fa,hd,axis,this.rest.get(hd).q,this.forearmTwist));}
    this.root.updateMatrixWorld(true);
    this.correctStance(p,conf,Math.max(.45,threshold-.08),false,dt);this.stabilizeFeet(landmarks,dt);
+   for(const side of ['Left','Right']){const hand=this.map[side+'Hand'],axis=this.axes.get(side+'ForeArm');if(hand&&axis)hand.quaternion.copy(limitWrist(hand.quaternion,this.rest.get(hand).q,axis));}
    // Filter the actual exported rotations after all IK corrections, not just the input pose.
-   for(let i=0;i<this.bones.length;i++){const b=this.bones[i],role=this.byBone.get(b);if(!role)continue;const state=this.finalFilters.get(b)||{};const old=Q().fromArray(previous[i]);const strength=this.motionStrength*(/Hand$/.test(role)?.65:/Hips|Spine/.test(role)?.55:.85);b.quaternion.copy(filterRotation(old,b.quaternion,state,dt,strength));this.finalFilters.set(b,state);}
+   for(let i=0;i<this.bones.length;i++){const b=this.bones[i],role=this.byBone.get(b);if(!role)continue;const state=this.finalFilters.get(b)||{};const old=Q().fromArray(previous[i]);const strength=this.motionStrength*(/Hand$/.test(role)?.65:/Hips|Spine/.test(role)?.55:.85);const next=filterRotation(old,b.quaternion,state,dt,strength);const cap=/Hand$/.test(role)?9:/Hips|Spine/.test(role)?8:/Foot$|Leg$/.test(role)?12:16;const angle=old.angleTo(next);b.quaternion.copy(old.slerp(next,Math.min(1,cap*dt/Math.max(angle,1e-8)))).normalize();this.finalFilters.set(b,state);}
    this.root.updateMatrixWorld(true);
    this.reacquire=Math.max(0,this.reacquire-dt);this.metrics=metrics;this.last=this.snapshot();return this.last;
  }

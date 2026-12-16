@@ -3,14 +3,14 @@ import {CropSchedule,handCandidates,liveResolution,previewWeight} from './perfor
 import {clone as cloneSkeleton} from 'three/addons/utils/SkeletonUtils.js';
 import {PoseSlots,describePose,torsoEvidence} from './dual.js?v=3.3';
 import {openLibrary,readLibrary,writeLibrary,isStoredClip,readPlayerModel,writePlayerModel} from './storage.js?v=2.7.1';
-import {smoothFrame,smoothFrames,regularizeFrames,validFrames,makeAnimation} from './clips.js?v=2.2.1';
+import {smoothFrame,smoothFrames,regularizeFrames,validFrames,makeAnimation} from './clips.js?v=3.5';
 import {attachRecordShortcut} from './keyboard.js?v=2.1';
 import {attachVoice} from './voice.js?v=1.9';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
-import {referenceRig,kreiskickerRig,kreiskickerBones,Rig,roles,getBones,mixFrame,averageFrames,spec,matchHands,handCropRegion,uncropHand} from './rig.js?v=3.3';
+import {referenceRig,kreiskickerRig,kreiskickerBones,Rig,roles,getBones,mixFrame,averageFrames,spec,matchHands,handCropRegion,uncropHand} from './rig.js?v=3.5';
 let libraryDb=null,storedClips=[],storageError='',pendingWrites=0,writeFailed=false;
 try{libraryDb=await openLibrary();storedClips=(await readLibrary(libraryDb)).filter(c=>isStoredClip(c,validFrames)).sort((a,b)=>(a.savedAt||0)-(b.savedAt||0));}catch(e){storageError=e.message||String(e);libraryDb=null;}
 function storageStatus(msg){document.getElementById('storageStatus').textContent=msg;}
