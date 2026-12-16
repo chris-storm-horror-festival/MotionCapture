@@ -16,7 +16,7 @@ export class CropSchedule{
  run(candidates,now,budget,detect,aspect=1,maxAge=250){
  const keys=new Set(candidates.map(x=>x.key));for(const key of this.cache.keys())if(!keys.has(key))this.cache.delete(key);
  if(candidates.length){const count=Math.min(candidates.length,Math.max(0,budget));for(let i=0;i<count;i++){const c=candidates[this.index++%candidates.length],r=detect(c);if(r)this.cache.set(c.key,{...r,t:now,x:c.wrist.x,y:c.wrist.y});else this.cache.delete(c.key);}}
- const out={landmarks:[],worldLandmarks:[]};for(const c of candidates){const r=this.cache.get(c.key);if(!r||now-r.t>maxAge||Math.hypot((c.wrist.x-r.x)*aspect,c.wrist.y-r.y)>.075)continue;out.landmarks.push(r.landmarks);out.worldLandmarks.push(r.worldLandmarks);}return out;
+ const out={landmarks:[],worldLandmarks:[]};for(const c of candidates){const r=this.cache.get(c.key);if(!r||now-r.t>maxAge||Math.hypot((c.wrist.x-r.x)*aspect,c.wrist.y-r.y)>.095)continue;const dx=c.wrist.x-r.x,dy=c.wrist.y-r.y;out.landmarks.push(r.landmarks.map(p=>typeof p==='object'?{...p,x:p.x+dx,y:p.y+dy}:p));out.worldLandmarks.push(r.worldLandmarks);}return out;
  }
 }
 export function previewWeight(elapsed,span){const t=Math.max(0,Math.min(1,elapsed/Math.max(1,span)));return t;}

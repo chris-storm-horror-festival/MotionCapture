@@ -1,6 +1,6 @@
-import {CropSchedule,handCandidates,liveResolution,previewWeight} from './performance.js?v=3.2.1';
+import {CropSchedule,handCandidates,liveResolution,previewWeight} from './performance.js?v=3.3';
 import {clone as cloneSkeleton} from 'three/addons/utils/SkeletonUtils.js';
-import {PoseSlots,describePose} from './dual.js?v=2.7';
+import {PoseSlots,describePose,torsoEvidence} from './dual.js?v=3.3';
 import {openLibrary,readLibrary,writeLibrary,isStoredClip,readPlayerModel,writePlayerModel} from './storage.js?v=2.7.1';
 import {smoothFrame,smoothFrames,regularizeFrames,validFrames,makeAnimation} from './clips.js?v=2.2.1';
 import {attachRecordShortcut} from './keyboard.js?v=2.1';
@@ -9,7 +9,7 @@ import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
-import {referenceRig,kreiskickerRig,kreiskickerBones,Rig,roles,getBones,mixFrame,averageFrames,spec,matchHands,handCropRegion,uncropHand} from './rig.js?v=3.2';
+import {referenceRig,kreiskickerRig,kreiskickerBones,Rig,roles,getBones,mixFrame,averageFrames,spec,matchHands,handCropRegion,uncropHand} from './rig.js?v=3.3';
 let libraryDb=null,storedClips=[],storageError='',pendingWrites=0,writeFailed=false;
 try{libraryDb=await openLibrary();storedClips=(await readLibrary(libraryDb)).filter(c=>isStoredClip(c,validFrames)).sort((a,b)=>(a.savedAt||0)-(b.savedAt||0));}catch(e){storageError=e.message||String(e);libraryDb=null;}
 function storageStatus(msg){document.getElementById('storageStatus').textContent=msg;}
@@ -214,9 +214,9 @@ function detect(sampleTime=performance.now()/1000,packet=null){
  visibility();
  const valid=l?.length===33&&w?.length===33&&w.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.z));
  const threshold=Number($('conf').value),core=[11,12,23,24];quality=valid?core.reduce((a,i)=>a+Math.min(l[i].visibility??0,l[i].presence??1),0)/4:0;
- const pairQuality=valid?Math.max(...[[11,12],[23,24]].map(pair=>Math.min(...pair.map(i=>Math.min(l[i].visibility??0,l[i].presence??1))))):0;
+ const pairQuality=valid?torsoEvidence(l,w):0;
  $('quality').textContent=Math.round(quality*100)+'%';if($('latency'))$('latency').textContent=Math.round(detectCost)+' ms';
- if(!valid||pairQuality<(trackingLost?threshold:Math.max(.35,threshold-.07))){
+ if(!valid||pairQuality<(trackingLost?Math.max(.35,threshold-.12):Math.max(.30,threshold-.18))){
    lostTime+=dt;lastWorld=null;lastLandmarks=null;calibrationSamples=[];
    if(lostTime>.28&&!trackingLost){rig.resetTracking(true);trackingLost=true;}
    $('tracking').textContent=valid?'SCHWACH • HOLD':'KEINE PERSON • HOLD';captureDiagnostics(valid?l:null,null);return null;
@@ -228,13 +228,13 @@ function detect(sampleTime=performance.now()/1000,packet=null){
  const q=rig.pose(w,l,threshold,Number($('smooth').value),dt);
  $('tracking').textContent=rig.reacquire>0?'WIEDERERKENNUNG':rig.metrics.partialTorso||quality<threshold?'TEILTRACKING':'TRACKING';captureDiagnostics(l,rig.metrics);return q;
 }
-function calibrateLive(){guard();if(!lastWorld||quality<.8||calibrationSamples.length<5)throw Error('Frontal und vollständig sichtbar stehen; mindestens fünf stabile Frames abwarten.');
+function calibrateLive(){guard();invalidateLiveJobs();if(!lastWorld||quality<.8||calibrationSamples.length<5)throw Error('Frontal und vollständig sichtbar stehen; mindestens fünf stabile Frames abwarten.');
  const n=calibrationSamples.length,avg=Array.from({length:33},()=>({x:0,y:0,z:0,visibility:0,presence:0}));for(const f of calibrationSamples)for(let i=0;i<33;i++)for(const k of ['x','y','z','visibility','presence'])avg[i][k]+=(f[i][k]??1)/n;
- rig.calibrate(avg);if(secondRig&&secondWorld&&secondLast){try{secondRig.calibrate(secondWorld);secondRig.calibrateFloor(secondLast);}catch{}}const floor=rig.calibrateFloor(lastLandmarks);status('Neutralpose kalibriert • '+(floor?'Bodenkontakt kalibriert':'Boden nicht erkannt, Füße vollständig zeigen.'));
+ rig.calibrate(avg);if(secondRig&&secondWorld&&secondLast){try{secondRig.calibrate(secondWorld);secondRig.calibrateFloor(secondLast);}catch{}}const floor=rig.calibrateFloor(lastLandmarks);status((rig.calibrationPose||'Neutral')+'-Pose kalibriert • '+(floor?'Bodenkontakt kalibriert':'Boden nicht erkannt, Füße vollständig zeigen.'));
 }
 click('calibrate',calibrateLive);
 $('footLock').oninput=()=>{$('footLockValue').textContent=$('footLock').value+'%';};$('legAssist').oninput=()=>{$('legAssistValue').textContent=$('legAssist').value+'%';};for(const id of ['stanceAssist','uprightAssist','stanceWidth','wristAssist','motionPolish'])$(id).oninput=()=>{$(id+'Value').textContent=$(id).value+'%';};
-click('profile',()=>{const p=$('profileMode').value;const settings={sport:[.50,.25,30],balanced:[.55,.50,30],stable:[.65,.78,24]}[p];$('conf').value=settings[0];$('smooth').value=settings[1];$('fps').value=settings[2];$('confV').value=settings[0];$('smoothV').value=settings[1];status('Tracking-Profil '+p+' angewendet.')});
+click('profile',()=>{const p=$('profileMode').value;const settings={sport:[.45,.25,30],balanced:[.50,.35,30],stable:[.60,.70,24]}[p];$('motionPolish').value=p==='sport'?25:p==='balanced'?40:75;$('motionPolishValue').textContent=$('motionPolish').value+'%';$('conf').value=settings[0];$('smooth').value=settings[1];$('fps').value=settings[2];$('confV').value=settings[0];$('smoothV').value=settings[1];status('Tracking-Profil '+p+' angewendet.')});
 function append(q,t){if(secondQ&&personCount===2&&secondFrames.length<36000&&(!secondFrames.length||t>secondFrames.at(-1).t))secondFrames.push({t,q:secondQ.map(x=>x.slice()),quality:secondQuality});if(frames.length>=36000){if(record)endTake();else if(scanning)cancel=true;status('Maximale Cliplänge erreicht. Aufnahme gespeichert.');return;}if(!q){drops++;return;}if(frames.length&&t<=frames.at(-1).t)return;frames.push({t,q:q.map(x=>x.slice()),quality});idx=op=frames.length-1;}
 function startTake(handsFree=false){guard();invalidateLiveJobs();if(!source||!pose)throw Error('Kamera oder Video zuerst starten.');if(!newTake(handsFree))return;playing=false;live=true;record=true;recordStart=performance.now();updateLiveUI();if(source==='file')video.play().catch(e=>status(e.message));status('Aufnahme läuft …');}
 click('record',()=>startTake());
@@ -278,7 +278,7 @@ function ensureLiveWorker(){
  closeLiveWorker();workerKey=key;
  if(typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined'||typeof createImageBitmap!=='function'){workerFailure('Worker/OffscreenCanvas nicht verfügbar');return;}
  try{
- const w=new Worker('./tracking-worker.js?v=3.2.1');liveWorker=w;$('engineState').textContent='Separater KI-Thread startet …';
+ const w=new Worker('./tracking-worker.js?v=3.3');liveWorker=w;$('engineState').textContent='Separater KI-Thread startet …';
  workerTimer=setTimeout(()=>{if(liveWorker===w&&!workerReady)workerFailure('Initialisierung Timeout');},20000);
  w.onerror=e=>{if(liveWorker===w)workerFailure(e.message||'Worker-Fehler');};
  w.onmessage=e=>{if(liveWorker!==w)return;const m=e.data;
@@ -302,7 +302,7 @@ function acceptLive(job,packet=null){
  const before=rig.snapshot(),beforeB=secondVisible&&secondRig?secondRig.snapshot():null;
  const q=detect(job.sampleTime,packet);
  // Keep the solver's internal last pose intact, but immediately restore the rendered pose.
- displayMotion={from:before,to:q,fromB:beforeB,toB:secondQ,at:performance.now(),span:clamp(job.dt,24,180)};
+ displayMotion={from:before,to:q,fromB:beforeB,toB:secondQ,at:performance.now(),span:clamp(job.dt*.42,12,55)};
  if(q)rig.apply(before);if(secondRig&&beforeB&&secondQ)secondRig.apply(beforeB);
  const rate=1000/Math.max(1,job.dt);rateAvg=rateAvg?rateAvg*.8+rate*.2:rate;
  if(record&&job.at>=recordStart){const slot=Math.floor((job.at-recordStart)*fps/1000);if(slot>lastSlot){if(lastSlot>=0)drops+=Math.max(0,slot-lastSlot-1);lastSlot=slot;append(q,slot/fps);if(job.at-lastTimeline>120){lastTimeline=job.at;refresh();}}}
@@ -311,7 +311,7 @@ function scheduleLive(now){
  if(!live||playing||scanning||busy||!source||!pose||video.readyState<2||workerPending||fallbackPending)return;
  if(liveFrameSerial===lastProcessedSerial&&video.currentTime===lastTime)return;
  ensureLiveWorker();
- const period=workerReady?Math.max(1000/Number($('fps').value),detectCost*.90):Math.max(1000/Math.min(24,Number($('fps').value)),detectCost*1.35);
+ const period=workerReady?Math.max(1000/30,detectCost*.85):Math.max(1000/30,detectCost*1.05);
  if(now-lastDetect<period)return;
  const job=currentJob(now);
  if(workerReady&&liveWorker){
@@ -334,7 +334,7 @@ function tick(now){
    if(live&&!playing&&!scanning&&!busy&&displayMotion){const m=displayMotion,u=previewWeight(performance.now()-m.at,m.span);if(m.to)rig.apply(mixFrame(m.from,m.to,u));if(secondRig&&secondVisible&&m.toB&&m.fromB)secondRig.apply(mixFrame(m.fromB,m.toB,u));}
    controls.update();renderer.render(scene,camera);
  }
- if(now-lastStats>500){lastStats=now;$('rate').textContent=Math.round(previewRate)+' View FPS';$('perfInfo').textContent=Math.round(rateAvg)+' KI FPS · '+Math.round(detectCost)+' ms Inferenz';}
+ if(now-lastStats>500){lastStats=now;$('rate').textContent=Math.round(previewRate)+' View FPS';$('perfInfo').textContent=Math.round(rateAvg)+' KI FPS · '+Math.round(detectCost)+' ms Inferenz · '+Math.round(displayMotion?.span||0)+' ms View-Übergang';}
  scheduleLive(now);
 }
 

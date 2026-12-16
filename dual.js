@@ -1,7 +1,18 @@
 // Pose assignment by torso center, predicted motion and size; not biometric identification.
+// Side views often have only one visible shoulder and hip. Accept partial torso evidence
+// while still requiring finite, plausible body geometry.
+export function torsoEvidence(l,w){
+ if(l?.length!==33||w?.length!==33)return 0;
+ const q=i=>Math.max(0,Math.min(l[i]?.visibility??0,l[i]?.presence??1));
+ const valid=i=>[w[i]?.x,w[i]?.y,w[i]?.z,l[i]?.x,l[i]?.y].every(Number.isFinite);
+ if(![11,12,23,24].every(valid))return 0;
+ const pair=(a,b)=>{const d=Math.hypot(w[a].x-w[b].x,w[a].y-w[b].y,w[a].z-w[b].z);return d>.065&&d<.85?Math.min(q(a),q(b)):0;};
+ const direct=Math.max(pair(11,12),pair(23,24)),oneSide=Math.max(Math.min(q(11),q(23)),Math.min(q(12),q(24)));
+ return Math.max(direct,oneSide*.78);
+}
 export function describePose(l,w){
  if(l?.length!==33||w?.length!==33||!w.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.z)))return null;
- const conf=i=>Math.min(l[i].visibility??0,l[i].presence??1),groups=[[11,12],[23,24]],quality=Math.max(...groups.map(pair=>Math.min(...pair.map(conf))));
+ const conf=i=>Math.min(l[i].visibility??0,l[i].presence??1),groups=[[11,12],[23,24]],quality=torsoEvidence(l,w);
  if(quality<.35)return null;
  const ids=[11,12,23,24].filter(i=>conf(i)>=.35&&Number.isFinite(l[i].x)&&Number.isFinite(l[i].y));
  if(ids.length<2)return null;
