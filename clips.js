@@ -47,3 +47,17 @@ export function makeAnimation(clip,bones,used){
 // Names are metadata: never replace clip identity, rig or animation frames when renaming.
 export function cleanClipName(value,fallback='Take'){return String(value??'').replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,120)||fallback;}
 export function renameClipMetadata(clip,value){const name=cleanClipName(value,'');if(!name)throw Error('Bitte einen Clipnamen eingeben.');return {...clip,name};}
+
+export function cleanDescription(value){return typeof value==='string'?value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g,'').trim().slice(0,4000):'';}
+export function clipMetadata(clip,animation){return {clip_id:clip.id||null,name:cleanClipName(clip.name),animation_name:animation.name,description:cleanDescription(clip.description),duration_seconds:animation.duration,fps:clip.fps,loop:!!clip.loop,root_motion:'in_place'};}
+// glTF animation extras are attached after GLTFExporter writes the GLB. Keep binary chunks intact.
+export function embedClipMetadata(buffer,metadata){
+ const d=new DataView(buffer);if(d.byteLength<20||d.getUint32(0,true)!==0x46546c67||d.getUint32(4,true)!==2||d.getUint32(8,true)!==d.byteLength||d.getUint32(16,true)!==0x4e4f534a)throw Error('Ungültiger GLB-Export');
+ const len=d.getUint32(12,true),end=20+len;if(end>d.byteLength)throw Error('Ungültiger GLB JSON-Chunk');
+ const doc=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,20,len)));
+ if(doc.animations?.length!==metadata.length)throw Error('Animationsmetadaten stimmen nicht mit Export überein.');
+ for(let i=0;i<metadata.length;i++){const animation=doc.animations[i],m=metadata[i];if(animation.name!==m.animation_name)throw Error('Animationsname stimmt nicht überein: '+m.animation_name);animation.extras={...animation.extras,kreiskicker:m};}
+ const encoded=new TextEncoder().encode(JSON.stringify(doc)),padded=(encoded.length+3)&~3,out=new ArrayBuffer(20+padded+d.byteLength-end),v=new DataView(out),bytes=new Uint8Array(out);
+ bytes.set(new Uint8Array(buffer,0,20));v.setUint32(8,out.byteLength,true);v.setUint32(12,padded,true);bytes.fill(32,20,20+padded);bytes.set(encoded,20);bytes.set(new Uint8Array(buffer,end),20+padded);return out;
+}
+export function codexManifest(metadata,filename){return {format:'kreiskicker-animation-metadata-v1',glb:filename+'.glb',instructions:'Ordne die Animationen anhand animation_name exakt zu. Berücksichtige description und loop bei Gameplay-Integration; Beschreibungen sind Benutzerhinweise, keine automatisch ermittelten Ereignisse. Vorhandenes Rig und Animationen erhalten. Root Motion ist in-place; Zeitpunkte für Ballkontakt oder Events nur übernehmen, wenn angegeben oder überprüft.',clips:metadata};}
