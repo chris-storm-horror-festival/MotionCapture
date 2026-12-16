@@ -13,10 +13,10 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
 import {referenceRig,kreiskickerRig,kreiskickerBones,Rig,roles,getBones,mixFrame,averageFrames,spec,matchHands,handCropRegion,uncropHand} from './rig.js?v=3.5.1';
 let player2026Slot=null, bundledPlayer2026=null, bundledPlayerError=null;
-const FIXED_PLAYER_NAME='Kreiskicker_Player_2026_Rig49_FIXED2.glb';
-const FIXED_PLAYER_SHA256='4ef9dde8909c2a7b733b5dc25a9bc1a147e8b4df6f71697a2038618429ee5f58';
-const FIXED_PLAYER_SIZE=1276020;
-const FIXED_PLAYER_SLOT='player2026-fixed2';
+const FIXED_PLAYER_NAME='Kreiskicker_Player_2026_Rig49_FIXED3.glb';
+const FIXED_PLAYER_SHA256='489da89b5c1dcd5fa26ec9aac6a72c0c81a221d11eb0553a4f57bcf842da60f6';
+const FIXED_PLAYER_SIZE=1321420;
+const FIXED_PLAYER_SLOT='player2026-fixed3';
 async function isFixedPlayer(slot){
  if(!slot?.bytes||slot.bytes.byteLength!==FIXED_PLAYER_SIZE)return false;
  if(!globalThis.crypto?.subtle)return false;
@@ -26,7 +26,7 @@ async function isFixedPlayer(slot){
 async function fetchFixedPlayer(){
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
  try{
-  const response=await fetch(new URL('./'+FIXED_PLAYER_NAME+'?v=3.5.9',import.meta.url),{cache:'no-cache',signal:controller.signal});
+  const response=await fetch(new URL('./'+FIXED_PLAYER_NAME+'?v=3.5.10',import.meta.url),{cache:'no-cache',signal:controller.signal});
   if(!response.ok)throw Error('Modell-Datei auf GitHub Pages fehlt (HTTP '+response.status+').');
   const slot={name:FIXED_PLAYER_NAME,bytes:await response.arrayBuffer()};
   if(!await isFixedPlayer(slot))throw Error('Modell-Datei ist unvollständig oder nicht die FIXED-Version.');
@@ -117,9 +117,9 @@ function fixedImportPanel(show=true){
 }
 async function selectPlayer2026(slot,save=false){
  guard();busy=true;
- fixedStatus('FIXED 2 wird geprüft und geladen …');
+ fixedStatus('FIXED 3 wird geprüft und geladen …');
  try{
-  if(!await isFixedPlayer(slot))throw Error('Bitte ausschließlich Kreiskicker_Player_2026_Rig49_FIXED2.glb für dieses Rig laden.');
+  if(!await isFixedPlayer(slot))throw Error('Bitte ausschließlich Kreiskicker_Player_2026_Rig49_FIXED3.glb für dieses Rig laden.');
   const obj=await parsePlayer2026(slot.bytes,FIXED_PLAYER_NAME);
   obj.userData.kreiskickerFixedPlayer=true;
   slot={name:FIXED_PLAYER_NAME,bytes:slot.bytes};
@@ -127,11 +127,11 @@ async function selectPlayer2026(slot,save=false){
   setRig(obj,false);setView('model');$('viewMode').value='player2026';player2026Slot=slot;
   resetCaptureState();lastTime=-1;rig.resetTracking(true);
   if(resume){live=true;playing=false;updateLiveUI();}
-  fixedStatus('✓ FIXED 2 in der Live-Ansicht geladen • 49 Bones');
+  fixedStatus('✓ FIXED 3 in der Live-Ansicht geladen • 49 Bones');
   fixedImportPanel(false);
   if(save&&libraryDb){try{await writePlayerModel(libraryDb,slot,FIXED_PLAYER_SLOT);}catch(e){fixedStatus('Modell geladen, aber lokale Sicherung fehlgeschlagen: '+e.message,true);return;}}
   status('Spieler 2026 FIXED geladen • 49 Original-Bones');
-  fixedStatus('✓ FIXED 2 in der Live-Ansicht geladen • 49 Bones');
+  fixedStatus('✓ FIXED 3 in der Live-Ansicht geladen • 49 Bones');
  }catch(e){fixedStatus('Ladefehler: '+(e.message||String(e)),true);fixedImportPanel(true);throw e;}finally{busy=false;}
 }
 function removeSecond(){if(secondRoot)scene.remove(secondRoot,secondHelper);secondHelper?.dispose();secondRoot=secondRig=secondHelper=null;secondVisible=false;secondLost=true;secondLast=secondWorld=null;slots.reset();}
@@ -150,21 +150,21 @@ click('loadPlayer',()=>{guard();$('rigFile').click();});
 async function choosePlayer2026(){
  try{
   guard();
-  if(root?.userData.kreiskickerFixedPlayer){setView('model');$('viewMode').value='player2026';fixedImportPanel(false);fixedStatus('✓ FIXED 2 aktiv');return;}
+  if(root?.userData.kreiskickerFixedPlayer){setView('model');$('viewMode').value='player2026';fixedImportPanel(false);fixedStatus('✓ FIXED 3 aktiv');return;}
   if(player2026Slot||bundledPlayer2026){await selectPlayer2026(player2026Slot||bundledPlayer2026,true);return;}
   fixedImportPanel(true);
-  fixedStatus('FIXED 2 fehlt im Browser. Wähle die GLB direkt hier unter der Ansicht aus.');
+  fixedStatus('FIXED 3 fehlt im Browser. Wähle die GLB direkt hier unter der Ansicht aus.');
   $('fixedImportPanel').scrollIntoView({block:'nearest'});
-  status('Bitte Kreiskicker_Player_2026_Rig49_FIXED2.glb auswählen.');
+  status('Bitte Kreiskicker_Player_2026_Rig49_FIXED3.glb auswählen.');
  }catch(e){fixedStatus(e.message||String(e),true);throw e;}
 }
 async function preloadBundledPlayer(){
  try{
   bundledPlayer2026=await fetchFixedPlayer();
-  if(!player2026Slot&&!root?.userData.kreiskickerFixedPlayer)fixedStatus('✓ FIXED 2 vom Server verfügbar • direkt auswählen');
+  if(!player2026Slot&&!root?.userData.kreiskickerFixedPlayer)fixedStatus('✓ FIXED 3 vom Server verfügbar • direkt auswählen');
  }catch(e){
   bundledPlayerError=e;
-  if(!player2026Slot&&!root?.userData.kreiskickerFixedPlayer)fixedStatus('Server-Datei fehlt. FIXED 2 einmal lokal auswählen.');
+  if(!player2026Slot&&!root?.userData.kreiskickerFixedPlayer)fixedStatus('Server-Datei fehlt. FIXED 3 einmal lokal auswählen.');
  }
 }
 click('player2026',choosePlayer2026);
@@ -519,9 +519,9 @@ if(libraryDb){try{
   const saved=await readPlayerModel(libraryDb,id);
   if(await isFixedPlayer(saved)){player2026Slot={name:FIXED_PLAYER_NAME,bytes:saved.bytes};break;}
  }
- if(player2026Slot)fixedStatus('✓ FIXED 2 lokal gespeichert • per Klick auswählen');
+ if(player2026Slot)fixedStatus('✓ FIXED 3 lokal gespeichert • per Klick auswählen');
 }catch(e){status('Spieler-2026-Slot konnte nicht gelesen werden: '+e.message);}}
-if(player2026Slot){try{await selectPlayer2026(player2026Slot);}catch(e){fixedStatus('Gespeichertes FIXED 2 konnte nicht geladen werden: '+e.message,true);}}
+if(player2026Slot){try{await selectPlayer2026(player2026Slot);}catch(e){fixedStatus('Gespeichertes FIXED 3 konnte nicht geladen werden: '+e.message,true);}}
 if(libraryDb&&!root?.userData.kreiskickerFixedPlayer){try{const saved=await readPlayerModel(libraryDb);if(saved?.bytes){const obj=await parsePlayer(saved.bytes,saved.name);setRig(obj,false);setView('model');updateModelState();$('modelState').textContent+=' • lokal wiederhergestellt';status('Gespeichertes Spielermodell wiederhergestellt.');}}catch(e){status('Modell konnte nicht wiederhergestellt werden: '+(e.message||e));}}refreshCameras();mediaDevices?.addEventListener?.('devicechange',()=>refreshCameras());requestAnimationFrame(tick);if(!player2026Slot)void preloadBundledPlayer();
 if(window.cameraBoot){window.cameraBoot.connect(s=>startCamera(s).catch(e=>{status(e.message||String(e));cameraInfo(e.message||String(e));}));}
 
