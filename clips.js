@@ -43,3 +43,7 @@ export function makeAnimation(clip,bones,used){
  for(const track of tracks)for(let i=4;i<track.values.length;i+=4){let dot=0;for(let j=0;j<4;j++)dot+=track.values[i+j]*track.values[i-4+j];if(dot<0)for(let j=0;j<4;j++)track.values[i+j]*=-1;}
  return new AnimationClip(uniqueClipName(clip.name,used),Math.max(1/clip.fps,times.at(-1)),tracks);
 }
+
+// Names are metadata: never replace clip identity, rig or animation frames when renaming.
+export function cleanClipName(value,fallback='Take'){return String(value??'').replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,120)||fallback;}
+export function renameClipMetadata(clip,value){const name=cleanClipName(value,'');if(!name)throw Error('Bitte einen Clipnamen eingeben.');return {...clip,name};}

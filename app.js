@@ -3,7 +3,7 @@ import {CropSchedule,handCandidates,liveResolution,previewWeight} from './perfor
 import {clone as cloneSkeleton} from 'three/addons/utils/SkeletonUtils.js';
 import {PoseSlots,describePose,torsoEvidence} from './dual.js?v=3.3';
 import {openLibrary,readLibrary,writeLibrary,isStoredClip,readPlayerModel,writePlayerModel} from './storage.js?v=2.7.1';
-import {smoothFrame,smoothFrames,regularizeFrames,validFrames,makeAnimation} from './clips.js?v=3.5';
+import {smoothFrame,smoothFrames,regularizeFrames,validFrames,makeAnimation,cleanClipName,renameClipMetadata} from './clips.js?v=3.5.2';
 import {attachRecordShortcut} from './keyboard.js?v=2.1';
 import {attachVoice} from './voice.js?v=1.9';
 import * as T from 'three';
@@ -77,7 +77,7 @@ function setRig(obj,ref){invalidateLiveJobs();displayMotion=null;if(!getBones(ob
 function guard(){if(record||scanning||busy)throw Error('Aufnahme oder Analyse zuerst stoppen.');}
 function editGuard(){guard();if(!frames.length)throw Error('Kein Take vorhanden.');playing=false;live=false;}
 function stash(){invalidatePreview();undo.push({frames:structuredClone(frames),fps,idx,ip,op,activeClipId,editSmooth,takeName:$('name').value,loop:$('loop').checked});if(undo.length>8)undo.shift();}
-function newTake(handsFree=false){secondFrames=[];secondQ=null;if(frames.length){saveClip(false);stash();}activeClipId=null;frames=[];invalidatePreview();$('name').value='Take_'+String(++clipSerial).padStart(3,'0');fps=Number($('fps').value);idx=ip=op=0;drops=0;lastSlot=-1;rig.resetTracking(true);resetCaptureState();refresh();return true;}
+function newTake(handsFree=false){secondFrames=[];secondQ=null;if(frames.length){saveClip(false);stash();}activeClipId=null;frames=[];invalidatePreview();const suggested='Take_'+String(++clipSerial).padStart(3,'0');$('name').value=cleanClipName($('nextTakeName').value,suggested);$('nextTakeName').value='';$('takeNameState').textContent='Aktueller Take: '+$('name').value;fps=Number($('fps').value);idx=ip=op=0;drops=0;lastSlot=-1;rig.resetTracking(true);resetCaptureState();refresh();return true;}
 function show(){invalidateLiveJobs();live=false;visibility();updateLiveUI();if(frames[idx])rig.apply(previewFrame(idx).q);refresh();}
 click('genericRig',()=>{guard();setRig(referenceRig(),true)});
 click('reference',()=>{guard();setRig(kreiskickerRig(),false)});
@@ -309,7 +309,7 @@ click('profile',()=>{const p=$('profileMode').value;const settings={sport:[.45,.
 function append(q,t){if(secondQ&&personCount===2&&secondFrames.length<36000&&(!secondFrames.length||t>secondFrames.at(-1).t))secondFrames.push({t,q:secondQ.map(x=>x.slice()),quality:secondQuality});if(frames.length>=36000){if(record)endTake();else if(scanning)cancel=true;status('Maximale Cliplänge erreicht. Aufnahme gespeichert.');return;}if(!q){drops++;return;}if(frames.length&&t<=frames.at(-1).t)return;frames.push({t,q:q.map(x=>x.slice()),quality});idx=op=frames.length-1;}
 function startTake(handsFree=false){guard();invalidateLiveJobs();if(!source||!pose)throw Error('Kamera oder Video zuerst starten.');if(!newTake(handsFree))return;playing=false;live=true;record=true;recordStart=performance.now();updateLiveUI();if(source==='file')video.play().catch(e=>status(e.message));status('Aufnahme läuft …');}
 click('record',()=>startTake());
-function endTake(){if(!record)return;invalidateLiveJobs();record=false;live=false;updateLiveUI();if(source==='file')video.pause();if(frames.length){const t=frames[0].t;frames.forEach(f=>f.t-=t);invalidatePreview();idx=0;show();saveClip(false);}saveSecondClip();secondVisible=false;visibility();status('Take gestoppt • '+frames.length+' Frames • '+clips.length+' Clips');}
+function endTake(){if(!record)return;invalidateLiveJobs();record=false;live=false;updateLiveUI();if(source==='file')video.pause();if(frames.length){const t=frames[0].t;frames.forEach(f=>f.t-=t);invalidatePreview();idx=0;show();saveClip(false);}saveSecondClip();secondVisible=false;visibility();$('takeNameState').textContent=frames.length?'Aufnahme gesichert. Namen bearbeiten und „Namen & Clip speichern“ drücken.':'Keine Frames aufgenommen.';status('Take gestoppt • '+frames.length+' Frames • '+clips.length+' Clips');}
 click('end',endTake);
 function resumeLive(){guard();invalidateLiveJobs();displayMotion=null;if(!source)throw Error('Kamera zuerst aktivieren.');playing=false;live=true;lastTime=-1;lastPoseTime=null;rig.resetTracking(true);if(source==='file')video.play().catch(e=>status(e.message));updateLiveUI();}
 click('live',resumeLive);
@@ -435,19 +435,19 @@ function signature(){
 function syncSmooth(){$('editSmooth').value=Math.round(editSmooth*100);$('editSmoothValue').textContent=Math.round(editSmooth*100)+'%';}
 function snapshotClip(id){
  const f=frames.slice(ip,op+1),t=f[0].t;
- return {id,savedAt:Date.now(),name:$('name').value.trim()||'Take_'+String(++clipSerial).padStart(3,'0'),fps,smooth:editSmooth,loop:$('loop').checked,rig:signature(),frames:f.map(a=>({t:a.t-t,quality:a.quality,q:a.q.map(q=>q.slice())}))};
+ return {id,savedAt:Date.now(),name:cleanClipName($('name').value,'Take_'+String(clipSerial||1).padStart(3,'0')),fps,smooth:editSmooth,loop:$('loop').checked,rig:signature(),frames:f.map(a=>({t:a.t-t,quality:a.quality,q:a.q.map(q=>q.slice())}))};
 }
 function saveSecondClip(){
  if(!secondFrames.length)return;
  const t=secondFrames[0].t,id=crypto.randomUUID?.()||String(Date.now())+'_B_'+(++clipSerial);
- const clip={id,savedAt:Date.now(),name:($('name').value.trim()||'Take')+'_B',fps,smooth:editSmooth,loop:$('loop').checked,rig:signature(),frames:secondFrames.map(f=>({...f,t:f.t-t}))};
+ const clip={id,savedAt:Date.now(),name:cleanClipName($('name').value,'Take')+'_B',fps,smooth:editSmooth,loop:$('loop').checked,rig:signature(),frames:secondFrames.map(f=>({...f,t:f.t-t}))};
  clips.push(clip);persistClips([clip]);secondFrames=[];renderLibrary();
 }
 function saveClip(announce=true,copy=false){
  if(!frames.length){if(announce)throw Error('Keine Aufnahme vorhanden.');return;}
  const id=!copy&&activeClipId?activeClipId:crypto.randomUUID?.()||String(Date.now())+'_'+(++clipSerial),clip=snapshotClip(id),at=clips.findIndex(c=>c.id===id);
  if(at>=0)clips[at]=clip;else clips.push(clip);
- activeClipId=id;persistClips([clip]);renderLibrary();if(announce)status('Clip gespeichert: '+clip.name);
+ activeClipId=id;$('name').value=clip.name;persistClips([clip]);renderLibrary();$('takeNameState').textContent='Clipname: '+clip.name+' • gespeichert in der Bibliothek';if(announce)status('Clip gespeichert: '+clip.name);
 }
 function loadClip(id){
  guard();if(id===activeClipId)return;if(frames.length)saveClip(false);
@@ -462,7 +462,9 @@ function renderLibrary(){
   const label=document.createElement('button');label.type='button';label.className='clip-open';label.textContent=c.name+' · '+c.frames.at(-1).t.toFixed(2)+' s · '+c.frames.length+' F';label.disabled=c.rig!==sig;label.title=c.rig===sig?'Clip bearbeiten':'Anderes Rig';
   label.onclick=()=>{try{loadClip(c.id)}catch(e){status(e.message)}};
   const del=document.createElement('button');del.type='button';del.textContent='×';del.title='Clip aus Bibliothek entfernen';del.onclick=()=>{try{guard();if(!confirm('Clip „'+c.name+'“ aus Bibliothek entfernen?'))return;clips=clips.filter(x=>x.id!==c.id);persistClips([],[c.id]);if(activeClipId===c.id){activeClipId=null;frames=[];undo=[];idx=ip=op=0;playing=false;live=false;invalidatePreview();refresh();}renderLibrary();}catch(e){status(e.message)}};
-  row.append(label,del);el.append(row);
+  const rename=document.createElement('button');rename.type='button';rename.textContent='✎';rename.title='Clip umbenennen';rename.setAttribute('aria-label','Clip '+c.name+' umbenennen');
+  rename.onclick=()=>{try{guard();if(row.querySelector('input'))return;const editor=document.createElement('div');editor.className='clip-rename';const field=document.createElement('input');field.type='text';field.maxLength=120;field.value=c.name;field.setAttribute('aria-label','Neuer Clipname');const save=document.createElement('button');save.type='button';save.textContent='Name speichern';const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Abbrechen';const finish=()=>{try{guard();const at=clips.findIndex(x=>x.id===c.id);if(at<0)throw Error('Clip nicht mehr vorhanden.');const updated=renameClipMetadata(clips[at],field.value);clips[at]=updated;if(activeClipId===updated.id){$('name').value=updated.name;$('takeNameState').textContent='Clipname: '+updated.name;}persistClips([updated]);renderLibrary();status('Clip umbenannt: '+updated.name);}catch(e){status(e.message)}};save.onclick=finish;cancel.onclick=()=>editor.remove();field.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();finish();}else if(e.key==='Escape'){e.preventDefault();editor.remove();}};editor.append(field,save,cancel);row.append(editor);field.focus();field.select();}catch(e){status(e.message)}};
+  row.append(label,rename,del);el.append(row);
  }
 }
 $('editSmooth').oninput=()=>{if(record||scanning||busy){syncSmooth();return;}editSmooth=Number($('editSmooth').value)/100;invalidatePreview();syncSmooth();if(frames.length&&!live&&!playing)show();};
@@ -471,7 +473,9 @@ click('clipCopy',()=>{guard();saveClip(true,true);});
 click('clipExport',async()=>{guard();if(frames.length)saveClip(false);const sig=signature(),compatible=clips.filter(c=>c.rig===sig);if(!compatible.length)throw Error('Keine Clips für das aktuelle Rig.');await exportAnimations(compatible,'Kreiskicker_Animation_Library');if(compatible.length!==clips.length)status(compatible.length+' Clips exportiert; '+(clips.length-compatible.length)+' Clips mit anderem Rig ausgelassen.');});
 click('projectSave',()=>{guard();if(frames.length)saveClip(false);if(!clips.length)throw Error('Keine Clips vorhanden.');download(JSON.stringify({format:'kreiskicker-mocap-library-v1',clips}),'.json','application/json','Kreiskicker_Clip_Bibliothek');status('Projekt mit '+clips.length+' Clips gespeichert.');});
 change('projectLoad',async e=>{guard();const file=e.target.files[0];if(!file)return;try{const d=JSON.parse(await file.text());if(d.format!=='kreiskicker-mocap-library-v1'||!Array.isArray(d.clips)||d.clips.length>300)throw Error('Ungültige Clip-Bibliothek.');const incoming=d.clips.map(c=>{let bones;try{bones=JSON.parse(c.rig);}catch{throw Error('Ungültige Rig-Signatur.');}if(!Array.isArray(bones)||bones.length<1||bones.length>500||!Number.isFinite(c.fps)||c.fps<1||c.fps>120||!validFrames(c.frames,bones.length)||!Number.isFinite(c.smooth)||c.smooth<0||c.smooth>1)throw Error('Ungültiger Clip.');return {...c,id:crypto.randomUUID?.()||String(Date.now())+'_'+(++clipSerial),name:String(c.name||'Take').slice(0,120)};});if(frames.length)saveClip(false);clips.push(...incoming);persistClips(incoming);renderLibrary();status(incoming.length+' Clips importiert.');}finally{e.target.value='';}});
-$('name').addEventListener('change',()=>{if(activeClipId&&frames.length&&!record&&!busy&&!scanning)saveClip(false);});
+$('name').addEventListener('input',()=>{$('takeNameState').textContent=record?'Name für laufende Aufnahme':frames.length?'Name geändert • mit „Namen & Clip speichern“ übernehmen.':'Name des aktuellen Takes';});
+$('name').addEventListener('keydown',e=>{if(e.key==='Enter'&&!record&&!scanning&&!busy&&frames.length){e.preventDefault();saveClip();}});
+click('saveNamedTake',()=>{guard();saveClip();});
 for(const id of ['editSmooth','loop'])$(id).addEventListener('change',()=>{if(activeClipId&&frames.length&&!record&&!busy&&!scanning)saveClip(false);});
 for(const id of ['edit','editRange','trim','delete','smoothTake','loopFix','in','out'])$(id).addEventListener('click',()=>{if(activeClipId&&frames.length&&!record&&!busy&&!scanning)saveClip(false);});
 renderLibrary();storageStatus(libraryDb?'✓ '+clips.length+' lokal gespeicherte Clips geladen':'Nur Sitzung • '+storageError+' • Projekt-JSON sichern');

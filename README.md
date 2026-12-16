@@ -141,3 +141,6 @@ Aus der bereitgestellten GLB-Bibliothek: Take_001 42.57 s / 1278 Keyframes, Take
 
 ## Alpha 3.5.1 — Stable Leg Axes
 Die IK-Ausrichtung von Oberschenkel und Unterschenkel basiert auf festem Restsegment und lateraler Beckenachse statt auf der zuvor gedrehten Pose. Die anatomische Knieebene wird mit der Beckenachse gemischt, bei gestreckten Beinen stärker stabilisiert. Kein zusätzlicher inkrementeller Beinroll aus der Vorstufe, wenn Bein-IK aktiv ist. Fix gilt für das Original-Rig und die Referenz. Kein Eingriff in Mesh, Skinning oder Bind-Pose. Synthetischer Regressionstest für Restachsen, Zielrichtung und beidseitige Knieebene. Reale Webcam- und Mesh-Prüfung offen.
+
+## Alpha 3.5.2 — Clip Naming
+Namensfeld für die nächste Aufnahme und aktueller Take-Name direkt oberhalb der Aufnahmetasten. Vor Start vergebener Name wird beim Stoppen übernommen; bestehende automatische Sicherung bleibt als Schutz vor Datenverlust aktiv. Nach Stop Name bearbeiten und explizit speichern; vorhandene Clips per Stift-Schaltfläche direkt umbenennen (Metadaten, identische ID/Frames/Rig). Keine IndexedDB-Migration, kein Löschen/Reset der Bibliothek. Namensfeld auch für Videoanalyse und Demo nutzbar. Doppelte Namen bleiben unterschiedliche IDs; GLB-Export vergibt weiterhin eindeutige Animationsnamen.
