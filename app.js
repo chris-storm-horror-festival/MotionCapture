@@ -1,4 +1,4 @@
-import {isIPhoneCamera,cameraChoices,chooseIPhone,cameraProfile} from './camera.js?v=3.4';
+import {isIPhoneCamera,cameraChoices,chooseIPhone,cameraProfile,formatRatio,formatConstraints,cameraZoomRange,clampCameraZoom,formatMatches} from './camera.js?v=3.4.1';
 import {CropSchedule,handCandidates,liveResolution,previewWeight} from './performance.js?v=3.3';
 import {clone as cloneSkeleton} from 'three/addons/utils/SkeletonUtils.js';
 import {PoseSlots,describePose,torsoEvidence} from './dual.js?v=3.3';
@@ -108,8 +108,28 @@ let cameraDevices=[],cameraListSeq=0;
 function cameraInfo(msg){$('cameraInfo').textContent=msg;}
 function iphoneInfo(msg){$('iphoneInfo').textContent=msg;}
 function activeCamera(){return stream?.getVideoTracks()[0]||null;}
+let cameraFormatBusy=false,lastCameraDimensions='';
+function cameraCaps(track){try{return track?.getCapabilities?.()||{};}catch{return {};}}
+function updateCameraControls(){
+ const track=activeCamera(),s=track?.getSettings?.()||{},range=cameraZoomRange(cameraCaps(track)),z=$('cameraZoom'),mode=$('cameraFormat').value;
+ const width=video.videoWidth||s.width||0,height=video.videoHeight||s.height||0,ratio=formatRatio(mode)|| (width&&height?width/height:4/3);
+ $('cameraMedia').style.aspectRatio=String(ratio);$('cameraMedia').style.maxHeight='72vh';
+ $('cameraFormatInfo').textContent=width&&height?'Signal: '+width+' × '+height+' · '+(width>=height?'Querformat':'Hochformat')+(formatMatches(mode,width,height)?'':' · gewünschtes Format nur Vorschau, komplettes Bild bleibt erhalten'):'Format wird beim Kamerastart angewendet.';
+ z.disabled=!track||!range||cameraFormatBusy;$('cameraWide').disabled=!track||!range||cameraFormatBusy;$('cameraNormal').disabled=!track||!range||cameraFormatBusy;
+ if(range){z.min=String(range.min);z.max=String(range.max);z.step=String(range.step);z.value=String(clampCameraZoom(s.zoom??1,range));$('cameraZoomValue').textContent=Number(z.value).toFixed(2)+'×';$('cameraLensInfo').textContent='Kamerazoom '+range.min+'–'+range.max+'× verfügbar. Kleinster Wert = weitester vom Browser angebotener Ausschnitt; Objektivwechsel nicht garantiert.';}
+ else{$('cameraZoomValue').textContent='—';$('cameraLensInfo').textContent=track?'Dieser Kameratreiber gibt keinen Zoom frei. iPhone: macOS-Videomenü → Folgemodus (Center Stage) → Hauptkamera / Ultraweitwinkel, falls verfügbar.':'Kamera verbinden, um verfügbare Zoomwerte zu sehen.';}
+}
+async function applyCameraSettings(zoom=null){
+ guard();const track=activeCamera();if(!track){updateCameraControls();return;}if(cameraFormatBusy)return;cameraFormatBusy=true;busy=true;invalidateLiveJobs();
+ try{const caps=cameraCaps(track),mode=$('cameraFormat').value,range=cameraZoomRange(caps),prev=track.getConstraints?.()||{},profile=cameraProfile($('captureRes').value);
+ const constraints={...prev};if(zoom===null){delete constraints.width;delete constraints.height;delete constraints.aspectRatio;delete constraints.resizeMode;Object.assign(constraints,formatConstraints(mode,profile.height,caps));if(mode==='auto')Object.assign(constraints,{frameRate:{ideal:30}});}
+ else{const value=clampCameraZoom(zoom,range);if(value===null)return;constraints.zoom={exact:value};}
+ await track.applyConstraints(constraints);if(activeCamera()!==track)return;rig.resetTracking(true);secondRig?.resetTracking(true);lastPoseTime=null;lastTime=-1;cropSchedule.reset();calibrationSamples=[];status(zoom===null?'Kameraformat aktualisiert • bei Bedarf neu kalibrieren.':'Kamerazoom aktualisiert.');
+ }catch(e){status('Kameraeinstellung nicht verfügbar: '+(e.message||e)+'. Originalsignal bleibt erhalten.');}finally{cameraFormatBusy=false;busy=false;updateCameraControls();updateLiveUI();}
+}
+
 function cameraConstraints(deviceId,facing,height){
- const video={width:{ideal:Math.round(height*16/9)},height:{ideal:height},frameRate:{ideal:30}};
+ const video={width:{ideal:Math.round(height*16/9)},height:{ideal:height},frameRate:{ideal:30},...formatConstraints($('cameraFormat').value,height)};
  if(deviceId)video.deviceId={exact:deviceId};
  else if(facing==='user'||facing==='environment')video.facingMode={ideal:facing};
  return {video,audio:false};
@@ -135,7 +155,7 @@ async function refreshCameras(){
 }
 async function requestCamera(){
  const deviceId=$('cameraDevice').value,facing=$('facing').value,res=$('captureRes').value,{height}=cameraProfile(res,cameraDevices.some(d=>d.deviceId===deviceId&&d.iphone));
- try{return await mediaDevices.getUserMedia(!deviceId&&!facing?{video:true,audio:false}:cameraConstraints(deviceId,facing,height))}
+ try{return await mediaDevices.getUserMedia(!deviceId&&!facing&&$('cameraFormat').value==='auto'?{video:true,audio:false}:cameraConstraints(deviceId,facing,height))}
  catch(e){
  if(!['OverconstrainedError','NotFoundError','TypeError'].includes(e.name))throw e;
  // Retain explicit device selection even when ideal resolution constraints fail.
@@ -152,9 +172,9 @@ async function startCamera(preopened=null){
  await video.play();source='camera';live=true;resetCaptureState();scheduleVideoFrames();updateLiveUI();
  const track=stream.getVideoTracks()[0];if(!track)throw Error('Keine Videospur von der Kamera empfangen.');
  const showCamera=()=>{if(activeCamera()!==track)return;const settings=track.getSettings?.()||{};cameraInfo((track.label||'Aktive Kamera')+(settings.width&&settings.height?' • '+settings.width+' × '+settings.height:'')+(settings.frameRate?' • '+Math.round(settings.frameRate)+' FPS':''));if(cameraDevices.some(d=>d.deviceId===settings.deviceId))$('cameraDevice').value=settings.deviceId;if(isIPhoneCamera(track.label)||cameraDevices.some(d=>d.iphone&&d.deviceId===settings.deviceId))iphoneInfo('iPhone-Kamera verbunden • '+(settings.width||'?')+' × '+(settings.height||'?')+' • '+Math.round(settings.frameRate||0)+' FPS');};
- showCamera();refreshCameras().then(showCamera);
+ showCamera();refreshCameras().then(showCamera);updateCameraControls();
  track.addEventListener('mute',()=>{if(activeCamera()!==track)return;cameraInfo('Kamera vorübergehend pausiert • iPhone ggf. sperren und stabil aufstellen');if(isIPhoneCamera(track.label))iphoneInfo('iPhone pausiert • Verbindung prüfen');});
- track.addEventListener('unmute',()=>{if(activeCamera()!==track)return;invalidateLiveJobs();rig.resetTracking(true);secondRig?.resetTracking(true);lastPoseTime=null;lastTime=-1;showCamera();});
+ track.addEventListener('unmute',()=>{if(activeCamera()!==track)return;invalidateLiveJobs();rig.resetTracking(true);secondRig?.resetTracking(true);lastPoseTime=null;lastTime=-1;showCamera();updateCameraControls();});
  track.addEventListener('ended',()=>{if(source==='camera'&&stream?.getVideoTracks().includes(track)){stopSource();cameraInfo('Kamera getrennt. Bitte neu starten.');iphoneInfo('Verbindung getrennt • Kameras aktualisieren oder iPhone erneut verbinden.');status('Kamera getrennt. Bitte neu starten.');refreshCameras();}},{once:true});
  status('Kamera läuft • KI wird vorbereitet …');try{await init();status('Live-Tracking aktiv • Aufnahme ist optional.');}catch(e){live=false;status('Kamera aktiv, KI-Start fehlgeschlagen: '+(e.message||e)+'. Kamera aktivieren zum erneuten Versuch.');}
  }catch(e){
@@ -162,6 +182,13 @@ async function startCamera(preopened=null){
  const msg=hints[e.name]||e.message||String(e);cameraInfo(msg);throw Error(msg);
  }finally{busy=false;updateLiveUI()}
 }
+change('cameraFormat',async()=>{if(record||scanning||busy){status('Aufnahme oder Analyse zuerst stoppen.');return;}await applyCameraSettings();});
+$('cameraZoom').oninput=()=>{$('cameraZoomValue').textContent=Number($('cameraZoom').value).toFixed(2)+'×';};
+change('cameraZoom',async()=>{await applyCameraSettings(Number($('cameraZoom').value));});
+click('cameraWide',async()=>{const r=cameraZoomRange(cameraCaps(activeCamera()));if(r)await applyCameraSettings(r.min);});
+click('cameraNormal',async()=>{await applyCameraSettings(1);});
+click('cameraSettingsRefresh',()=>updateCameraControls());
+video.addEventListener('resize',()=>{const size=video.videoWidth+'x'+video.videoHeight;if(size!==lastCameraDimensions){lastCameraDimensions=size;invalidateLiveJobs();cropSchedule.reset();if(rig){rig.resetTracking(true);secondRig?.resetTracking(true);}lastPoseTime=null;lastTime=-1;calibrationSamples=[];if(canvas.width&&canvas.height)ctx.clearRect(0,0,canvas.width,canvas.height);}updateCameraControls();});
 click('start',()=>startCamera());
 click('iphoneCamera',async()=>{
  guard();if(!mediaDevices?.enumerateDevices||!mediaDevices?.getUserMedia)throw Error('Kamera benötigt HTTPS und einen aktuellen Browser.');
@@ -186,7 +213,7 @@ click('switchCam',async()=>{
  await startCamera();
 });
 click('freeze',()=>{guard();if(!source)throw Error('Kamera oder Video zuerst starten.');live=!live;playing=false;if(live){lastPoseTime=null;lastTime=-1;rig.resetTracking(true);if(source==='file')video.play().catch(e=>status(e.message));}else if(source==='file')video.pause();updateLiveUI();});
-click('stop',()=>{if(scanning){cancel=true;return;}if(busy)return;stopSource();cameraInfo('Kamera aus.');refreshCameras();status('Quelle gestoppt.')});
+click('stop',()=>{if(scanning){cancel=true;return;}if(busy)return;stopSource();updateCameraControls();cameraInfo('Kamera aus.');refreshCameras();status('Quelle gestoppt.')});
 change('videoFile',async e=>{guard();const f=e.target.files[0];if(!f)return;busy=true;try{stopSource();await init();url=URL.createObjectURL(f);video.src=url;video.controls=true;await new Promise((ok,no)=>{video.onloadeddata=()=>{video.onloadeddata=null;ok()};video.onerror=()=>no(Error('Videoformat nicht unterstützt.'))});source='file';live=true;await video.play();scheduleVideoFrames();updateLiveUI();status('Video geladen. Live-Vorschau oder frameweise Analyse.')}finally{busy=false;e.target.value=''}});
 change('model',async()=>{guard();if(source){busy=true;try{await init();lastTime=-1;rig.resetTracking(true);resetCaptureState()}finally{busy=false}}});
 function overlay(l,other){if(!video.videoWidth)return;if(canvas.width!==video.videoWidth||canvas.height!==video.videoHeight){canvas.width=video.videoWidth;canvas.height=video.videoHeight}ctx.clearRect(0,0,canvas.width,canvas.height);const w=canvas.width,h=canvas.height,min=Number($('conf').value);ctx.lineWidth=Math.max(2,w/340);for(const [points,color] of [[l,'#75ffb5'],[other,'#69baff']]){if(!points)continue;for(const {start,end} of vision.PoseLandmarker.POSE_CONNECTIONS){const a=points[start],b=points[end];if(Math.min(a.visibility??1,b.visibility??1)<min)continue;ctx.strokeStyle=color;ctx.beginPath();ctx.moveTo(a.x*w,a.y*h);ctx.lineTo(b.x*w,b.y*h);ctx.stroke();}for(const p of points){if((p.visibility??1)<min)continue;ctx.fillStyle=color;ctx.beginPath();ctx.arc(p.x*w,p.y*h,Math.max(2,w/270),0,Math.PI*2);ctx.fill()}}}
