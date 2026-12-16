@@ -26,7 +26,7 @@ async function isFixedPlayer(slot){
 async function fetchFixedPlayer(){
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
  try{
-  const response=await fetch(new URL('./'+FIXED_PLAYER_NAME+'?v=3.5.8',import.meta.url),{cache:'no-cache',signal:controller.signal});
+  const response=await fetch(new URL('./'+FIXED_PLAYER_NAME+'?v=3.5.9',import.meta.url),{cache:'no-cache',signal:controller.signal});
   if(!response.ok)throw Error('Modell-Datei auf GitHub Pages fehlt (HTTP '+response.status+').');
   const slot={name:FIXED_PLAYER_NAME,bytes:await response.arrayBuffer()};
   if(!await isFixedPlayer(slot))throw Error('Modell-Datei ist unvollständig oder nicht die FIXED-Version.');
@@ -107,8 +107,17 @@ async function parsePlayer2026(bytes,filename){
  obj.userData.palmFrames={Left:{forward:[-.4992,.8639,.0674],across:[.8015,.4308,.4147]},Right:{forward:[-.1251,.9863,.1072],across:[.7536,.0242,.6569]}};
  return obj;
 }
+function fixedStatus(message,error=false){
+ for(const id of ['player2026State','fixedViewStatus']){
+  const el=$(id);if(el){el.textContent=message;el.style.color=error?'#ff8b91':'#a6eec9';}
+ }
+}
+function fixedImportPanel(show=true){
+ $('fixedImportPanel').hidden=!show;
+}
 async function selectPlayer2026(slot,save=false){
  guard();busy=true;
+ fixedStatus('FIXED 2 wird geprüft und geladen …');
  try{
   if(!await isFixedPlayer(slot))throw Error('Bitte ausschließlich Kreiskicker_Player_2026_Rig49_FIXED2.glb für dieses Rig laden.');
   const obj=await parsePlayer2026(slot.bytes,FIXED_PLAYER_NAME);
@@ -118,11 +127,12 @@ async function selectPlayer2026(slot,save=false){
   setRig(obj,false);setView('model');$('viewMode').value='player2026';player2026Slot=slot;
   resetCaptureState();lastTime=-1;rig.resetTracking(true);
   if(resume){live=true;playing=false;updateLiveUI();}
-  $('player2026State').textContent='✓ FIXED 2 in der Live-Ansicht geladen';
-  if(save&&libraryDb){try{await writePlayerModel(libraryDb,slot,FIXED_PLAYER_SLOT);}catch(e){status('Spieler geladen; lokale Modellsicherung fehlgeschlagen: '+e.message);return;}}
+  fixedStatus('✓ FIXED 2 in der Live-Ansicht geladen • 49 Bones');
+  fixedImportPanel(false);
+  if(save&&libraryDb){try{await writePlayerModel(libraryDb,slot,FIXED_PLAYER_SLOT);}catch(e){fixedStatus('Modell geladen, aber lokale Sicherung fehlgeschlagen: '+e.message,true);return;}}
   status('Spieler 2026 FIXED geladen • 49 Original-Bones');
-  $('player2026State').textContent='✓ FIXED 2 in der Live-Ansicht geladen';
- }finally{busy=false;}
+  fixedStatus('✓ FIXED 2 in der Live-Ansicht geladen • 49 Bones');
+ }catch(e){fixedStatus('Ladefehler: '+(e.message||String(e)),true);fixedImportPanel(true);throw e;}finally{busy=false;}
 }
 function removeSecond(){if(secondRoot)scene.remove(secondRoot,secondHelper);secondHelper?.dispose();secondRoot=secondRig=secondHelper=null;secondVisible=false;secondLost=true;secondLast=secondWorld=null;slots.reset();}
 function buildSecond(){removeSecond();if(personCount!==2||!root)return;secondRoot=cloneSkeleton(root);const bones=getBones(secondRoot);for(let i=0;i<bones.length;i++){const r=rig.rest.get(rig.bones[i]);bones[i].position.copy(r.p);bones[i].quaternion.copy(r.q);}secondRoot.updateMatrixWorld(true);const map=Object.fromEntries(Object.entries(rig.map).map(([role,b])=>[role,bones[rig.bones.indexOf(b)]||null]));secondRig=new Rig(secondRoot,map);secondRig.neutralStance();const box=new T.Box3().setFromObject(root),size=box.getSize(new T.Vector3()),h=Math.max(.5,size.y);secondRoot.position.x+=h*.8;scene.add(secondRoot);secondHelper=new T.SkeletonHelper(secondRoot);secondHelper.material.depthTest=false;secondHelper.renderOrder=10;scene.add(secondHelper);controls.target.x+=h*.4;camera.position.x+=h*.4;camera.position.z+=h*.75;controls.update();visibility();}
@@ -138,25 +148,35 @@ click('reference',()=>{guard();setRig(kreiskickerRig(),false)});
 change('rigFile',async e=>{try{await importPlayer(e.target.files[0]);}finally{e.target.value=''}});
 click('loadPlayer',()=>{guard();$('rigFile').click();});
 async function choosePlayer2026(){
- guard();
- if(root?.userData.kreiskickerFixedPlayer){setView('model');$('viewMode').value='player2026';return;}
- if(player2026Slot||bundledPlayer2026){await selectPlayer2026(player2026Slot||bundledPlayer2026,true);return;}
- // File chooser is opened directly from the user gesture, never after an awaited fetch.
- $('player2026State').textContent='FIXED 2 GLB einmal auswählen – danach bleibt sie im Browser gespeichert.';
- status('Bitte Kreiskicker_Player_2026_Rig49_FIXED2.glb auswählen.');
- $('rig2026File').click();
+ try{
+  guard();
+  if(root?.userData.kreiskickerFixedPlayer){setView('model');$('viewMode').value='player2026';fixedImportPanel(false);fixedStatus('✓ FIXED 2 aktiv');return;}
+  if(player2026Slot||bundledPlayer2026){await selectPlayer2026(player2026Slot||bundledPlayer2026,true);return;}
+  fixedImportPanel(true);
+  fixedStatus('FIXED 2 fehlt im Browser. Wähle die GLB direkt hier unter der Ansicht aus.');
+  $('fixedImportPanel').scrollIntoView({block:'nearest'});
+  status('Bitte Kreiskicker_Player_2026_Rig49_FIXED2.glb auswählen.');
+ }catch(e){fixedStatus(e.message||String(e),true);throw e;}
 }
 async function preloadBundledPlayer(){
  try{
   bundledPlayer2026=await fetchFixedPlayer();
-  if(!player2026Slot&&!root?.userData.kreiskickerFixedPlayer)$('player2026State').textContent='✓ FIXED 2 vom Server verfügbar • direkt auswählen';
+  if(!player2026Slot&&!root?.userData.kreiskickerFixedPlayer)fixedStatus('✓ FIXED 2 vom Server verfügbar • direkt auswählen');
  }catch(e){
   bundledPlayerError=e;
-  if(!player2026Slot&&!root?.userData.kreiskickerFixedPlayer)$('player2026State').textContent='Server-Modell fehlt • beim Auswählen öffnet sich die Dateiauswahl für FIXED 2.';
+  if(!player2026Slot&&!root?.userData.kreiskickerFixedPlayer)fixedStatus('Server-Datei fehlt. FIXED 2 einmal lokal auswählen.');
  }
 }
 click('player2026',choosePlayer2026);
-change('rig2026File',async e=>{try{guard();const f=e.target.files[0];if(f)await selectPlayer2026({name:f.name,bytes:await f.arrayBuffer()},true);}finally{e.target.value='';}});
+async function importFixedFile(file){
+ if(!file)return;
+ try{guard();await selectPlayer2026({name:file.name,bytes:await file.arrayBuffer()},true);}
+ catch(e){fixedImportPanel(true);fixedStatus('Ladefehler: '+(e.message||String(e)),true);throw e;}
+}
+for(const id of ['rig2026File','fixedViewFile'])change(id,async e=>{try{await importFixedFile(e.target.files[0]);}finally{e.target.value='';}});
+const drop=$('fixedImportPanel');
+drop.addEventListener('dragover',e=>{e.preventDefault();});
+drop.addEventListener('drop',async e=>{e.preventDefault();try{await importFixedFile(e.dataTransfer?.files?.[0]);}catch(err){status(err.message||String(err));}});
 click('remap',()=>{guard();if(frames.length)saveClip(false);const map=Object.fromEntries([...$('map').querySelectorAll('select')].map(s=>[s.dataset.role,rig.bones[Number(s.value)]||null]));const mapped=Object.values(map).filter(Boolean);if(new Set(mapped).size!==mapped.length)throw Error('Jeder Bone darf nur einer Rolle zugeordnet sein.');rig.reset();rig=new Rig(root,map);frames=[];undo=[];activeClipId=null;invalidatePreview();idx=ip=op=0;mapping();refresh();renderLibrary();buildSecond();status('Mapping übernommen.')});
 $('bones').onchange=$('mesh').onchange=()=>setView($('bones').checked?($('mesh').checked?'both':'skeleton'):$('mesh').checked?'model':'skeleton');
 change('viewMode',async e=>{
@@ -499,9 +519,10 @@ if(libraryDb){try{
   const saved=await readPlayerModel(libraryDb,id);
   if(await isFixedPlayer(saved)){player2026Slot={name:FIXED_PLAYER_NAME,bytes:saved.bytes};break;}
  }
- if(player2026Slot)$('player2026State').textContent='✓ FIXED lokal gespeichert • per Klick auswählen';
+ if(player2026Slot)fixedStatus('✓ FIXED 2 lokal gespeichert • per Klick auswählen');
 }catch(e){status('Spieler-2026-Slot konnte nicht gelesen werden: '+e.message);}}
-if(libraryDb){try{const saved=await readPlayerModel(libraryDb);if(saved?.bytes){const obj=await parsePlayer(saved.bytes,saved.name);setRig(obj,false);setView('model');updateModelState();$('modelState').textContent+=' • lokal wiederhergestellt';status('Gespeichertes Spielermodell wiederhergestellt.');}}catch(e){status('Modell konnte nicht wiederhergestellt werden: '+(e.message||e));}}refreshCameras();mediaDevices?.addEventListener?.('devicechange',()=>refreshCameras());requestAnimationFrame(tick);if(!player2026Slot)void preloadBundledPlayer();
+if(player2026Slot){try{await selectPlayer2026(player2026Slot);}catch(e){fixedStatus('Gespeichertes FIXED 2 konnte nicht geladen werden: '+e.message,true);}}
+if(libraryDb&&!root?.userData.kreiskickerFixedPlayer){try{const saved=await readPlayerModel(libraryDb);if(saved?.bytes){const obj=await parsePlayer(saved.bytes,saved.name);setRig(obj,false);setView('model');updateModelState();$('modelState').textContent+=' • lokal wiederhergestellt';status('Gespeichertes Spielermodell wiederhergestellt.');}}catch(e){status('Modell konnte nicht wiederhergestellt werden: '+(e.message||e));}}refreshCameras();mediaDevices?.addEventListener?.('devicechange',()=>refreshCameras());requestAnimationFrame(tick);if(!player2026Slot)void preloadBundledPlayer();
 if(window.cameraBoot){window.cameraBoot.connect(s=>startCamera(s).catch(e=>{status(e.message||String(e));cameraInfo(e.message||String(e));}));}
 
 function voiceCommand(cmd){
