@@ -13,6 +13,26 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
 import {referenceRig,kreiskickerRig,kreiskickerBones,Rig,roles,getBones,mixFrame,averageFrames,spec,matchHands,handCropRegion,uncropHand} from './rig.js?v=3.5.1';
 let player2026Slot=null;
+const FIXED_PLAYER_NAME='Kreiskicker_Player_2026_Rig49_FIXED.glb';
+const FIXED_PLAYER_SHA256='8a243407a4d4bbfddb68db7876c970fae3a2dfad7356594d9fb1991b1ddc37c2';
+const FIXED_PLAYER_SIZE=1236524;
+const FIXED_PLAYER_SLOT='player2026-fixed';
+async function isFixedPlayer(slot){
+ if(!slot?.bytes||slot.bytes.byteLength!==FIXED_PLAYER_SIZE)return false;
+ if(!globalThis.crypto?.subtle)return false;
+ const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',slot.bytes));
+ return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')===FIXED_PLAYER_SHA256;
+}
+async function fetchFixedPlayer(){
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
+ try{
+  const response=await fetch(new URL('./'+FIXED_PLAYER_NAME+'?v=3.5.7',import.meta.url),{cache:'no-cache',signal:controller.signal});
+  if(!response.ok)throw Error('Modell-Datei auf GitHub Pages fehlt (HTTP '+response.status+').');
+  const slot={name:FIXED_PLAYER_NAME,bytes:await response.arrayBuffer()};
+  if(!await isFixedPlayer(slot))throw Error('Modell-Datei ist unvollständig oder nicht die FIXED-Version.');
+  return slot;
+ }finally{clearTimeout(timer);}
+}
 let libraryDb=null,storedClips=[],storageError='',pendingWrites=0,writeFailed=false;
 try{libraryDb=await openLibrary();storedClips=(await readLibrary(libraryDb)).filter(c=>isStoredClip(c,validFrames)).sort((a,b)=>(a.savedAt||0)-(b.savedAt||0));}catch(e){storageError=e.message||String(e);libraryDb=null;}
 function storageStatus(msg){document.getElementById('storageStatus').textContent=msg;}
@@ -88,11 +108,14 @@ async function parsePlayer2026(bytes,filename){
 async function selectPlayer2026(slot,save=false){
  guard();busy=true;
  try{
-  const obj=await parsePlayer2026(slot.bytes,slot.name);
+  if(!await isFixedPlayer(slot))throw Error('Bitte ausschließlich Kreiskicker_Player_2026_Rig49_FIXED.glb für dieses Rig laden.');
+  const obj=await parsePlayer2026(slot.bytes,FIXED_PLAYER_NAME);
+  obj.userData.kreiskickerFixedPlayer=true;
+  slot={name:FIXED_PLAYER_NAME,bytes:slot.bytes};
   setRig(obj,false);setView('both');$('viewMode').value='player2026';player2026Slot=slot;
-  if(save&&libraryDb){try{await writePlayerModel(libraryDb,slot,'player2026');}catch(e){status('Spieler geladen; lokale Modellsicherung fehlgeschlagen: '+e.message);return;}}
-  status('Spieler 2026 geladen • 49 Original-Bones • '+(libraryDb?'separater Modell-Slot':'nur Sitzung'));
-  $('player2026State').textContent='✓ Spieler 2026 bereit • Skelett und Mesh';
+  if(save&&libraryDb){try{await writePlayerModel(libraryDb,slot,FIXED_PLAYER_SLOT);}catch(e){status('Spieler geladen; lokale Modellsicherung fehlgeschlagen: '+e.message);return;}}
+  status('Spieler 2026 FIXED geladen • 49 Original-Bones');
+  $('player2026State').textContent='✓ FIXED-Modell bereit • Skelett und Mesh';
  }finally{busy=false;}
 }
 function removeSecond(){if(secondRoot)scene.remove(secondRoot,secondHelper);secondHelper?.dispose();secondRoot=secondRig=secondHelper=null;secondVisible=false;secondLost=true;secondLast=secondWorld=null;slots.reset();}
@@ -110,9 +133,18 @@ change('rigFile',async e=>{try{await importPlayer(e.target.files[0]);}finally{e.
 click('loadPlayer',()=>{guard();$('rigFile').click();});
 async function choosePlayer2026(){
  guard();
- if(root?.userData.kreiskickerNewPlayer){setView('both');$('viewMode').value='player2026';return;}
+ if(root?.userData.kreiskickerFixedPlayer){setView('both');$('viewMode').value='player2026';return;}
  if(player2026Slot){await selectPlayer2026(player2026Slot);return;}
- $('rig2026File').click();
+ busy=true;let slot;
+ $('player2026State').textContent='FIXED-Modell wird geladen …';status('Kreiskicker FIXED wird geladen …');
+ try{
+  slot=await fetchFixedPlayer();
+ }catch(e){
+  $('player2026State').textContent='Automatisches Laden nicht möglich. Bitte FIXED-GLB unten einmal auswählen.';
+  status((e.message||String(e))+' • FIXED-GLB einmal manuell laden.');
+  return;
+ }finally{busy=false;}
+ await selectPlayer2026(slot,true);
 }
 click('player2026',choosePlayer2026);
 change('rig2026File',async e=>{try{guard();const f=e.target.files[0];if(f)await selectPlayer2026({name:f.name,bytes:await f.arrayBuffer()},true);}finally{e.target.value='';}});
@@ -453,7 +485,13 @@ function tick(now){
 }
 
 window.addEventListener('pagehide',()=>{if(source==='camera')stopSource()});document.addEventListener('visibilitychange',()=>{if(!document.hidden){lastTime=-1;lastPoseTime=null;rig.resetTracking(true);if(source==='camera'&&video.paused)video.play().catch(e=>status(e.message));}});setRig(kreiskickerRig(),false);setView('skeleton');syncSmooth();updateLiveUI();status('Kreiskicker Original-Rig • 49 Bones • Live-Kamera starten');
-if(libraryDb){try{player2026Slot=await readPlayerModel(libraryDb,'player2026');if(player2026Slot?.bytes)$('player2026State').textContent='✓ Spieler 2026 lokal gespeichert • per Klick auswählen';}catch(e){status('Spieler-2026-Slot konnte nicht gelesen werden: '+e.message);}}
+if(libraryDb){try{
+ for(const id of [FIXED_PLAYER_SLOT,'player2026','player']){
+  const saved=await readPlayerModel(libraryDb,id);
+  if(await isFixedPlayer(saved)){player2026Slot={name:FIXED_PLAYER_NAME,bytes:saved.bytes};break;}
+ }
+ if(player2026Slot)$('player2026State').textContent='✓ FIXED lokal gespeichert • per Klick auswählen';
+}catch(e){status('Spieler-2026-Slot konnte nicht gelesen werden: '+e.message);}}
 if(libraryDb){try{const saved=await readPlayerModel(libraryDb);if(saved?.bytes){const obj=await parsePlayer(saved.bytes,saved.name);setRig(obj,false);setView('model');updateModelState();$('modelState').textContent+=' • lokal wiederhergestellt';status('Gespeichertes Spielermodell wiederhergestellt.');}}catch(e){status('Modell konnte nicht wiederhergestellt werden: '+(e.message||e));}}refreshCameras();mediaDevices?.addEventListener?.('devicechange',()=>refreshCameras());requestAnimationFrame(tick);
 if(window.cameraBoot){window.cameraBoot.connect(s=>startCamera(s).catch(e=>{status(e.message||String(e));cameraInfo(e.message||String(e));}));}
 
