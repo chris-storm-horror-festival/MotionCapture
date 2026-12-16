@@ -1,11 +1,5 @@
-# Kreiskicker Spieler 2026 FIXED
+# FIXED 2 player — Alpha 3.5.8
 
-Alpha 3.5.7 expects the exact binary GLB in the repository root:
+Publish `Kreiskicker_Player_2026_Rig49_FIXED2.glb` in the root of main to enable the bundled asset. Size: 1276020 bytes; SHA256: 4ef9dde8909c2a7b733b5dc25a9bc1a147e8b4df6f71697a2038618429ee5f58.
 
-`Kreiskicker_Player_2026_Rig49_FIXED.glb`
-
-Size: 1236524 bytes. SHA-256: `8a243407a4d4bbfddb68db7876c970fae3a2dfad7356594d9fb1991b1ddc37c2`.
-
-The 3D viewport dropdown loads this asset automatically and verifies the file hash before using it. If the file is absent, use the manual FIXED-GLB input under 02 / RIG. The new IndexedDB model slot does not overwrite old models or clips. The original skeleton and Mixamo reference remain selectable.
-
-To publish the bundled asset, upload the exact GLB to the root of main (not inside a ZIP).
+If the server asset is absent, choosing the new rig opens the file picker directly. The validated GLB is stored in the separate `player2026-fixed2` model slot and displayed as a skinned model in the live viewport. Existing clips and models remain intact. The original skeleton and Mixamo reference remain selectable.
