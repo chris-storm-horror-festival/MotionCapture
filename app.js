@@ -89,7 +89,7 @@ async function selectPlayer2026(slot,save=false){
  guard();busy=true;
  try{
   const obj=await parsePlayer2026(slot.bytes,slot.name);
-  setRig(obj,false);setView('both');player2026Slot=slot;
+  setRig(obj,false);setView('both');$('viewMode').value='player2026';player2026Slot=slot;
   if(save&&libraryDb){try{await writePlayerModel(libraryDb,slot,'player2026');}catch(e){status('Spieler geladen; lokale Modellsicherung fehlgeschlagen: '+e.message);return;}}
   status('Spieler 2026 geladen • 49 Original-Bones • '+(libraryDb?'separater Modell-Slot':'nur Sitzung'));
   $('player2026State').textContent='✓ Spieler 2026 bereit • Skelett und Mesh';
@@ -108,11 +108,23 @@ click('genericRig',()=>{guard();setRig(referenceRig(),true)});
 click('reference',()=>{guard();setRig(kreiskickerRig(),false)});
 change('rigFile',async e=>{try{await importPlayer(e.target.files[0]);}finally{e.target.value=''}});
 click('loadPlayer',()=>{guard();$('rigFile').click();});
-click('player2026',async()=>{guard();if(player2026Slot){await selectPlayer2026(player2026Slot);return;}$('rig2026File').click();});
+async function choosePlayer2026(){
+ guard();
+ if(root?.userData.kreiskickerNewPlayer){setView('both');$('viewMode').value='player2026';return;}
+ if(player2026Slot){await selectPlayer2026(player2026Slot);return;}
+ $('rig2026File').click();
+}
+click('player2026',choosePlayer2026);
 change('rig2026File',async e=>{try{guard();const f=e.target.files[0];if(f)await selectPlayer2026({name:f.name,bytes:await f.arrayBuffer()},true);}finally{e.target.value='';}});
 click('remap',()=>{guard();if(frames.length)saveClip(false);const map=Object.fromEntries([...$('map').querySelectorAll('select')].map(s=>[s.dataset.role,rig.bones[Number(s.value)]||null]));const mapped=Object.values(map).filter(Boolean);if(new Set(mapped).size!==mapped.length)throw Error('Jeder Bone darf nur einer Rolle zugeordnet sein.');rig.reset();rig=new Rig(root,map);frames=[];undo=[];activeClipId=null;invalidatePreview();idx=ip=op=0;mapping();refresh();renderLibrary();buildSecond();status('Mapping übernommen.')});
 $('bones').onchange=$('mesh').onchange=()=>setView($('bones').checked?($('mesh').checked?'both':'skeleton'):$('mesh').checked?'model':'skeleton');
-$('viewMode').onchange=()=>setView($('viewMode').value);
+change('viewMode',async e=>{
+ const mode=e.target.value;
+ if(mode!=='player2026'){setView(mode);return;}
+ // Restore the actual current view until an import succeeds, including file-picker cancellation.
+ e.target.value=$('mesh').checked?($('bones').checked?'both':'model'):'skeleton';
+ await choosePlayer2026();
+});
 change('peopleMode',async()=>{if(record||scanning||busy){$('peopleMode').value=String(personCount);throw Error('Aufnahme oder Analyse zuerst stoppen.');}const next=Number($('peopleMode').value);if(next===personCount)return;const old=personCount;personCount=next;busy=true;try{if(source)await init();buildSecond();resetPeople();if(source){rig.resetTracking(true);lastTime=-1;live=true;playing=false;}status(personCount+' Personen-Modus aktiv.');}catch(e){personCount=old;$('peopleMode').value=String(old);throw e;}finally{busy=false;}});
 function mirror(){const t=$('mirror').checked?'scaleX(-1)':'';video.style.transform=t;canvas.style.transform=t;}$('mirror').onchange=mirror;mirror();
 $('conf').oninput=()=>$('confV').value=$('conf').value;$('smooth').oninput=()=>$('smoothV').value=$('smooth').value;
